@@ -84,8 +84,7 @@ export function smoothstep(e0: number, e1: number, x: number): number {
 }
 
 /**
- * Hornea un degradado de color por altura directamente en los vértices de una geometría
- * (sin texturas externas).
+ * Hornea un degradado de color por altura directamente en los vértices de una geometría.
  */
 export function bakeColoredGeometry(
   geo: THREE.BufferGeometry,
@@ -133,11 +132,11 @@ export function getOrangeNetTexture(): THREE.CanvasTexture {
   ctx.clearRect(0, 0, 128, 128);
 
   ctx.fillStyle = '#e65c28';
-  ctx.fillRect(0, 4, 128, 12);
-  ctx.fillRect(0, 112, 128, 12);
+  ctx.fillRect(0, 6, 128, 6);
+  ctx.fillRect(0, 116, 128, 6);
 
   ctx.strokeStyle = '#ee6834';
-  ctx.lineWidth = 4;
+  ctx.lineWidth = 2;
   for (let x = 0; x <= 128; x += 16) {
     ctx.beginPath();
     ctx.moveTo(x, 8);
@@ -165,6 +164,7 @@ export interface AlpineSnowUniforms {
   uSunDir: { value: THREE.Vector3 };
   uSunColor: { value: THREE.Color };
   uPisteData: { value: THREE.DataTexture };
+  uPisteField: { value: THREE.DataTexture };
   uPisteColor: { value: THREE.DataTexture };
   uTerrainSize: { value: THREE.Vector2 };
   uSnowBright: { value: THREE.Color };
@@ -180,19 +180,17 @@ export interface AlpineSnowUniforms {
   uRockAmount: { value: number };
   uGlitterIntensity: { value: number };
   uAerialHighlight: { value: number };
-  uLivePos: { value: THREE.Vector2[] };
-  uLiveDir: { value: THREE.Vector3[] };
+  uLivePts: { value: THREE.Vector4[] };
   uLiveCount: { value: number };
   uLiveBounds: { value: THREE.Vector4 };
 }
 
 /**
  * Material PBR alpino (MeshStandardMaterial + onBeforeCompile) con:
- * - Sombras reales PCFSoftShadowMap y luz hemisférica lavanda.
- * - Corduroy analítico paralelo a la tangente real de cada pista (DataTexture).
- * - Huellas 3D talladas en tiempo real con rebabas de nieve y brillo de hielo prensado.
- * - Destellos cristalinos (snow glitter) y roca granítica opcional por pendiente.
- * - Resaltado aéreo de dificultad integrado sin z-fighting.
+ * - Sombras reales PCFSoftShadowMap y luz hemisferica lavanda.
+ * - Campo continuo RGBA16F (uPisteField: lateral, cos(s), sin(s), halfW) con filtrado hardware:
+ *   corduroy y surcos en cada pista siguiendo su direccion exacta sin zig-zags ni cortes.
+ * - Trazada viva en vec4[64], destellos cristalinos y resaltado aereo sin z-fighting.
  */
 export function createAlpineSnowMaterial(
   snowUniforms: AlpineSnowUniforms,
@@ -204,6 +202,8 @@ export function createAlpineSnowMaterial(
     metalness: 0.0,
     wireframe,
   });
+
+  mat.customProgramCacheKey = () => 'valdesqui-alpine-snow-v3';
 
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, snowUniforms);
@@ -226,106 +226,163 @@ export function createAlpineSnowMaterial(
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <common>',
       `#include <common>
-       uniform vec3 uSunDir;
-       uniform vec3 uSunColor;
-       uniform sampler2D uPisteData;
-       uniform sampler2D uPisteColor;
-       uniform vec2 uTerrainSize;
-       uniform vec3 uSnowBright;
-       uniform vec3 uSnowMid;
-       uniform vec3 uPisteSnow;
-       uniform vec3 uShadowLavender;
-       uniform vec3 uGrooveAO;
-       uniform vec3 uIceTint;
-       uniform vec3 uGraniteColor;
-       uniform float uCorduroyDepth;
-       uniform float uTrackDepth;
-       uniform float uLavenderStrength;
-       uniform float uRockAmount;
-       uniform float uGlitterIntensity;
-       uniform float uAerialHighlight;
-       uniform vec2 uLivePos[${MAX_LIVE_TRACK_PTS}];
-       uniform vec3 uLiveDir[${MAX_LIVE_TRACK_PTS}];
-       uniform int uLiveCount;
-       uniform vec4 uLiveBounds;
+        uniform vec3 uSunDir;
+        uniform vec3 uSunColor;
+        uniform sampler2D uPisteData;
+        uniform sampler2D uPisteField;
+        uniform sampler2D uPisteColor;
+        uniform vec2 uTerrainSize;
+        uniform vec3 uSnowBright;
+        uniform vec3 uSnowMid;
+        uniform vec3 uPisteSnow;
+        uniform vec3 uShadowLavender;
+        uniform vec3 uGrooveAO;
+        uniform vec3 uIceTint;
+        uniform vec3 uGraniteColor;
+        uniform float uCorduroyDepth;
+        uniform float uTrackDepth;
+        uniform float uLavenderStrength;
+        uniform float uRockAmount;
+        uniform float uGlitterIntensity;
+        uniform float uAerialHighlight;
+        uniform vec4 uLivePts[${MAX_LIVE_TRACK_PTS}];
+        uniform int uLiveCount;
+        uniform vec4 uLiveBounds;
 
-       varying vec3 vValWorldPos;
-       varying vec3 vValWorldNormal;
+        varying vec3 vValWorldPos;
+        varying vec3 vValWorldNormal;
 
-       float vHash21(vec2 p) {
-         p = fract(p * vec2(127.1, 311.7));
-         p += dot(p, p + 34.23);
-         return fract(p.x * p.y);
-       }
+        float vHash21(vec2 p) {
+          p = fract(p * vec2(127.1, 311.7));
+          p += dot(p, p + 34.23);
+          return fract(p.x * p.y);
+        }
 
-       vec2 vHash22(vec2 p) {
-         vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
-         p3 += dot(p3, p3.yzx + 33.33);
-         return fract((p3.xx + p3.yz) * p3.zy);
-       }
+        vec2 vHash22(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.xx + p3.yz) * p3.zy);
+        }
 
-       float vNoise(vec2 p) {
-         vec2 i = floor(p);
-         vec2 f = fract(p);
-         f = f * f * (3.0 - 2.0 * f);
-         return mix(
-           mix(vHash21(i), vHash21(i + vec2(1.0, 0.0)), f.x),
-           mix(vHash21(i + vec2(0.0, 1.0)), vHash21(i + vec2(1.0, 1.0)), f.x),
-           f.y
-         );
-       }
+        float vNoise(vec2 p) {
+          vec2 i = floor(p);
+          vec2 f = fract(p);
+          f = f * f * (3.0 - 2.0 * f);
+          return mix(
+            mix(vHash21(i), vHash21(i + vec2(1.0, 0.0)), f.x),
+            mix(vHash21(i + vec2(0.0, 1.0)), vHash21(i + vec2(1.0, 1.0)), f.x),
+            f.y
+          );
+        }
 
-       float vFbm(vec2 p) {
-         float v = 0.0, a = 0.5;
-         mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
-         for (int i = 0; i < 4; i++) {
-           v += a * vNoise(p);
-           p = rot * p * 2.02;
-           a *= 0.48;
-         }
-         return v;
-       }`
+        float vFbm(vec2 p) {
+          float v = 0.0, a = 0.5;
+          mat2 rot = mat2(0.8, 0.6, -0.6, 0.8);
+          for (int i = 0; i < 4; i++) {
+            v += a * vNoise(p);
+            p = rot * p * 2.02;
+            a *= 0.48;
+          }
+          return v;
+        }`
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(
       '#include <color_fragment>',
       `#include <color_fragment>
-       vec2 valDataUV = (vValWorldPos.xz + uTerrainSize * 0.5) / max(uTerrainSize, vec2(1.0));
-       float valInBounds = step(0.002, valDataUV.x) * step(valDataUV.x, 0.998) *
-                           step(0.002, valDataUV.y) * step(valDataUV.y, 0.998);
-       vec4 valPisteSample = texture2D(uPisteData, valDataUV) * valInBounds;
-       float valPisteMask = valPisteSample.r;
-       vec2 valTan2D = normalize(valPisteSample.gb * 2.0 - 1.0 + vec2(0.0, -0.0001));
-       vec2 valLat2D = vec2(-valTan2D.y, valTan2D.x);
+        vec2 valDataUV = (vValWorldPos.xz + uTerrainSize * 0.5) / max(uTerrainSize, vec2(1.0));
+        float valInBounds = step(0.002, valDataUV.x) * step(valDataUV.x, 0.998) *
+                            step(0.002, valDataUV.y) * step(valDataUV.y, 0.998);
+        vec4 valPisteSample = texture2D(uPisteData, valDataUV) * valInBounds;
+        vec4 valFieldSample = texture2D(uPisteField, valDataUV) * valInBounds;
 
-       float valMacro = vFbm(vValWorldPos.xz * 0.0075);
-       float valGrooveAO = 0.0;
-       float valCordCrest = 0.0;
-       float valTrackGroove = valPisteSample.a * uTrackDepth * 0.72;
-       float valTrackBerm = 0.0;
-       vec2 valGradXZ = vec2(0.0);
+        float valPisteMask = valPisteSample.r;
+        vec2 valTan2D = normalize(valPisteSample.gb * 2.0 - 1.0 + vec2(0.0, -0.0001));
+        vec2 valLat2D = vec2(-valTan2D.y, valTan2D.x);
 
-       // Corduroy analítico paralelo a la tangente real de cada pista
-       if (valPisteMask > 0.02 && uCorduroyDepth > 0.005) {
-         float latCoord = dot(vValWorldPos.xz, valLat2D);
-         float passLocal = fract((latCoord + 500.0) / 4.8);
-         float seamDist = min(passLocal, 1.0 - passLocal) * 4.8;
-         float seamMask = 1.0 - smoothstep(0.0, 0.28, seamDist);
+        float latCoord = valFieldSample.r;
+        vec2 alongCS = valFieldSample.gb;
+        float alongMag = length(alongCS);
+        float hasField = step(0.45, alongMag) * step(2.0, valFieldSample.a);
 
-         float phase = latCoord * (6.2831853 / 0.34);
-         float fwP = fwidth(phase);
-         float cAA = 1.0 - smoothstep(1.1, 4.2, fwP);
+        float fwLat = fwidth(latCoord);
+        float fwFieldCS = fwidth(alongCS.x) + fwidth(alongCS.y);
+        float seamFade = 1.0 - smoothstep(0.65, 2.1, fwFieldCS * 6.0 + max(0.0, fwLat - 0.65));
 
-         float cWave = (cos(phase) + 0.24 * cos(2.0 * phase)) / 1.24;
-         float cDeriv = (-sin(phase) - 0.48 * sin(2.0 * phase)) * 0.30;
-         float cAmp = valPisteMask * cAA * uCorduroyDepth * (1.0 - seamMask * 0.35);
+        float valMacro = vFbm(vValWorldPos.xz * 0.0075);
+        float valGrooveAO = 0.0;
+        float valCordCrest = 0.0;
+        float valTrackGroove = valPisteSample.a * uTrackDepth * 0.72;
+        float valTrackBerm = 0.0;
+        vec2 valGradXZ = vec2(0.0);
 
-         valGrooveAO = clamp(0.5 - 0.5 * cWave, 0.0, 1.0) * cAmp + seamMask * 0.12 * valPisteMask * cAA;
-         valCordCrest = smoothstep(0.35, 0.95, cWave) * cAmp;
-         valGradXZ += valLat2D * (cDeriv * cAmp);
-       }
+        // Corduroy y franjas de pisapistas siguiendo la direccion exacta de cada pista
+        if (valPisteMask > 0.02 && hasField > 0.5 && uCorduroyDepth > 0.005) {
+          float passLocal = fract((latCoord + 500.0) / 4.8);
+          float seamDist = min(passLocal, 1.0 - passLocal) * 4.8;
+          float seamMask = 1.0 - smoothstep(0.0, 0.30, seamDist);
 
-       // Huellas 3D talladas en tiempo real por el jugador
+          float phase = latCoord * (6.2831853 / 0.38);
+          float fwP = fwLat * (6.2831853 / 0.38);
+          float cAA = (1.0 - smoothstep(0.95, 2.8, fwP)) * seamFade;
+
+          float cWave = (cos(phase) + 0.24 * cos(2.0 * phase)) / 1.24;
+          float cDeriv = (-sin(phase) - 0.48 * sin(2.0 * phase)) * 0.30;
+          float cAmp = valPisteMask * cAA * uCorduroyDepth * (1.0 - seamMask * 0.35);
+
+          valGrooveAO = clamp(0.5 - 0.5 * cWave, 0.0, 1.0) * cAmp + seamMask * 0.14 * valPisteMask * seamFade;
+          valCordCrest = smoothstep(0.35, 0.95, cWave) * cAmp;
+          valGradXZ += valLat2D * (cDeriv * cAmp);
+        }
+
+        // Surcos paralelos de esqui en la direccion de cada pista (campo RGBA16F continuo)
+        if (valPisteMask > 0.16 && hasField > 0.5 && uTrackDepth > 0.005) {
+          float pHalfW = max(8.0, valFieldSample.a);
+          float ampBase = pHalfW * 0.45;
+          vec2 csN = alongCS / max(alongMag, 0.001);
+          float sSin1 = csN.y;
+          float sCos1 = csN.x;
+          float sSin2 = 2.0 * sSin1 * sCos1;
+          float sCos2 = sCos1 * sCos1 - sSin1 * sSin1;
+
+          float groovePos1 = sSin1 * ampBase * 0.85;
+          float groovePos2 = (sCos1 * 0.82 - sSin1 * 0.57) * ampBase * 0.72 + pHalfW * 0.12;
+          float groovePos3 = (sSin2 * 0.90 + sCos2 * 0.43) * ampBase * 0.56 - pHalfW * 0.16;
+
+          float railHalf = 0.24;
+          float gd1L = latCoord - (groovePos1 - railHalf);
+          float gd1R = latCoord - (groovePos1 + railHalf);
+          float gd2L = latCoord - (groovePos2 - railHalf);
+          float gd2R = latCoord - (groovePos2 + railHalf);
+          float gd3L = latCoord - (groovePos3 - railHalf);
+          float gd3R = latCoord - (groovePos3 + railHalf);
+
+          float tAA = (1.0 - smoothstep(0.85, 2.6, fwLat * 4.0)) * seamFade;
+          float grooveSigmaSq = 0.022 + fwLat * 0.04;
+
+          float gv1L = exp(-(gd1L * gd1L) / grooveSigmaSq);
+          float gv1R = exp(-(gd1R * gd1R) / grooveSigmaSq);
+          float gv2L = exp(-(gd2L * gd2L) / grooveSigmaSq);
+          float gv2R = exp(-(gd2R * gd2R) / grooveSigmaSq);
+          float gv3L = exp(-(gd3L * gd3L) / grooveSigmaSq);
+          float gv3R = exp(-(gd3R * gd3R) / grooveSigmaSq);
+
+          float trkPeak = max(
+            max(gv1L, gv1R) * 0.92,
+            max(max(gv2L, gv2R) * 0.82, max(gv3L, gv3R) * 0.72)
+          );
+          float trkMask = smoothstep(0.16, 0.52, valPisteMask) * tAA;
+          valTrackGroove = max(valTrackGroove * (1.0 - trkMask * 0.45), trkPeak * trkMask * uTrackDepth * 0.85);
+
+          float trkSlope = (
+            ((gd1L * gv1L + gd1R * gv1R) * 0.92 +
+             (gd2L * gv2L + gd2R * gv2R) * 0.82 +
+             (gd3L * gv3L + gd3R * gv3R) * 0.72) / max(grooveSigmaSq, 0.01)
+          ) * 0.018 * trkMask * uTrackDepth;
+          valGradXZ += valLat2D * trkSlope;
+        }
+
+        // Huellas 3D talladas en tiempo real por el jugador
        float liveFlatten = 0.0;
        if (uLiveCount >= 2 &&
            vValWorldPos.x >= uLiveBounds.x - 2.0 && vValWorldPos.z >= uLiveBounds.y - 2.0 &&
@@ -337,8 +394,8 @@ export function createAlpineSnowMaterial(
 
          for (int i = 0; i < ${MAX_LIVE_TRACK_PTS - 1}; i++) {
            if (i >= uLiveCount - 1) break;
-           vec2 a = uLivePos[i];
-           vec2 b = uLivePos[i + 1];
+           vec2 a = uLivePts[i].xy;
+           vec2 b = uLivePts[i + 1].xy;
            vec2 ab = b - a;
            float abLen2 = dot(ab, ab);
            if (abLen2 < 0.001 || abLen2 > 144.0) continue;
@@ -348,11 +405,15 @@ export function createAlpineSnowMaterial(
            float d = length(diff);
            if (d < bestD) {
              bestD = d;
-             vec2 segDir = normalize(ab);
+             float hA = uLivePts[i].z;
+             float hB = uLivePts[i + 1].z;
+             vec2 dirA = vec2(sin(hA), cos(hA));
+             vec2 dirB = vec2(sin(hB), cos(hB));
+             vec2 segDir = normalize(mix(dirA, dirB, t) + vec2(1e-5, 0.0));
              vec2 segLat = vec2(-segDir.y, segDir.x);
              bestSigned = dot(diff, segLat);
              bestLat = segLat;
-             bestCurv = mix(uLiveDir[i].z, uLiveDir[i + 1].z, t);
+             bestCurv = mix(uLivePts[i].w, uLivePts[i + 1].w, t);
            }
          }
 
@@ -368,7 +429,6 @@ export function createAlpineSnowMaterial(
            float gR = exp(-(dR * dR) / (halfW * halfW * 1.4));
            float gPair = max(gL, gR) * uTrackDepth;
 
-           // Rebaba de nieve desplazada hacia el exterior de la curva
            float bDist = bestSigned - outerSign * (halfSep + halfW * 2.1);
            float bMask = exp(-(bDist * bDist) / (0.045 + curvMag * 0.04)) * (0.45 + curvMag * 0.65);
 
@@ -387,7 +447,6 @@ export function createAlpineSnowMaterial(
        valGrooveAO *= (1.0 - liveFlatten);
        valCordCrest *= (1.0 - liveFlatten);
 
-       // Color base de nieve polvo vs pista pisada
        vec3 offPisteCol = mix(uSnowMid, uSnowBright, smoothstep(0.25, 0.78, valMacro));
        vec3 groomedCol = mix(uPisteSnow, uSnowBright, 0.38 + valMacro * 0.20);
        groomedCol = mix(groomedCol, uGrooveAO * 1.14, clamp(valGrooveAO * 0.24 * (0.45 + 0.55 * uLavenderStrength), 0.0, 0.45));
@@ -396,7 +455,6 @@ export function createAlpineSnowMaterial(
 
        vec3 finalSnowCol = mix(offPisteCol, groomedCol, valPisteMask);
 
-       // Roca granítica de montaña en cortados y pendientes pronunciadas (ajustable con uRockAmount)
        if (uRockAmount > 0.005) {
          float slope = vValWorldNormal.y;
          float rockMask = (1.0 - smoothstep(0.62, 0.80, slope)) * (1.0 - valPisteMask) * uRockAmount;
@@ -405,7 +463,6 @@ export function createAlpineSnowMaterial(
          finalSnowCol = mix(finalSnowCol, granite, clamp(rockMask, 0.0, 0.92));
        }
 
-       // Resaltado de dificultad de pistas en Vista Aérea sin z-fighting
        if (uAerialHighlight > 0.01 && valPisteMask > 0.02) {
          vec4 pColSample = texture2D(uPisteColor, valDataUV) * valInBounds;
          float edgeTint = mix(0.24, 0.82, pColSample.a);
@@ -452,7 +509,6 @@ export function createAlpineSnowMaterial(
          float wrap = smoothstep(-0.38, 0.52, sunDot) * 0.065;
          reflectedLight.indirectDiffuse += uShadowLavender * wrap * (0.4 + 0.6 * uLavenderStrength);
 
-         // Destellos cristalinos (snow glitter) en nieve iluminada
          float camDist = length(cameraPosition - vValWorldPos);
          float distFade = 1.0 - smoothstep(12.0, 165.0, camDist);
          float sunGate = smoothstep(0.08, 0.45, directLuma) * smoothstep(0.02, 0.35, sunDot);

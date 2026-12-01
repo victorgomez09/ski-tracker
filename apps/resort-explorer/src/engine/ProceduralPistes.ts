@@ -165,10 +165,10 @@ export class ProceduralPistes {
     terrain.bakePisteData(this.bakingInputs);
     terrain.setAerialHighlight(this.aerialHighlight);
 
-    // 2. Colocar balizas y redes naranjas únicamente en el perímetro exterior (sin invadir cruces)
+    // 2. Colocar balizas y redes naranjas en perimetro exterior + barreras a ambos lados en pistas juntas/cercanas
     const poles: PolePlacement[] = [];
     const netStrips: THREE.Vector3[][] = [];
-    processed.forEach((p) => this.collectPolesAndNets(terrain, p, poles, netStrips));
+    processed.forEach((p, idx) => this.collectPolesAndNets(terrain, p, idx, processed, poles, netStrips));
 
     this.buildInstancedPoles(poles);
     this.buildMergedSafetyNets(netStrips);
@@ -245,68 +245,182 @@ export class ProceduralPistes {
     };
   }
 
-  private collectPolesAndNets(
-    terrain: ProceduralTerrain,
-    piste: ProcessedPisteForProps,
-    poles: PolePlacement[],
-    netStrips: THREE.Vector3[][]
-  ) {
-    const hw = piste.width * 0.5 + 1.2;
-    const step = Math.max(4, Math.floor(piste.samples.length / 18));
+  private findParallelNeighbor(
+    s: PisteBakeSample,
+    side: 1 | -1,
+    hwA: number,
+    pIdx: number,
+    allPistes: ProcessedPisteForProps[]
+  ): { gap: number; offsetDist: number; diffDifficulty: boolean } | null {
+    const lx = -s.tz * side;
+    const lz = s.tx * side;
+    const pA = allPistes[pIdx];
+    let bestGap = Infinity;
+    let bestCenterDist = 0;
+    let bestHwB = 0;
+    let bestDiffDifficulty = false;
 
-    for (let i = 2; i < piste.samples.length - 2; i += step) {
-      const s = piste.samples[i];
-      const lx = -s.tz;
-      const lz = s.tx;
-      const xL = s.x + lx * hw;
-      const zL = s.z + lz * hw;
-      const xR = s.x - lx * hw;
-      const zR = s.z - lz * hw;
+    for (let pBIdx = 0; pBIdx < allPistes.length; pBIdx++) {
+      if (pBIdx === pIdx) continue;
+      const pB = allPistes[pBIdx];
+      if (pB.samples.length < 4) continue;
+      const hwB = pB.width * 0.5;
 
-      if (terrain.samplePisteMaskAt(xL, zL) < 0.45) {
-        poles.push({ x: xL, y: terrain.getElevationAt(xL, zL), z: zL, hex: piste.colorHex });
+      // No bloquear bifurcaciones o accesos cerca de los extremos de la pista vecina
+      const bStart = pB.samples[0];
+      const bEnd = pB.samples[pB.samples.length - 1];
+      if (
+        Math.hypot(s.x - bStart.x, s.z - bStart.z) < 24 ||
+        Math.hypot(s.x - bEnd.x, s.z - bEnd.z) < 24
+      ) {
+        continue;
       }
-      if (terrain.samplePisteMaskAt(xR, zR) < 0.45) {
-        poles.push({ x: xR, y: terrain.getElevationAt(xR, zR), z: zR, hex: piste.colorHex });
+
+      for (let j = 0; j < pB.samples.length - 1; j++) {
+        const A = pB.samples[j];
+        const B = pB.samples[j + 1];
+        const abx = B.x - A.x;
+        const abz = B.z - A.z;
+        const abLen2 = abx * abx + abz * abz;
+        if (abLen2 < 1e-4) continue;
+
+        const t = Math.max(0, Math.min(1, ((s.x - A.x) * abx + (s.z - A.z) * abz) / abLen2));
+        const px = A.x + abx * t;
+        const pz = A.z + abz * t;
+        const vx = px - s.x;
+        const vz = pz - s.z;
+
+        const sideProj = vx * lx + vz * lz;
+        if (sideProj < Math.max(12, hwA * 0.65)) continue;
+
+        const centerDist = Math.hypot(vx, vz);
+        if (centerDist < Math.max(22, (hwA + hwB) * 0.80)) continue;
+
+        const gap = centerDist - (hwA + hwB);
+        if (gap < -4.0 || gap > 12.0) continue;
+
+        let btx = A.tx + (B.tx - A.tx) * t;
+        let btz = A.tz + (B.tz - A.tz) * t;
+        const bLen = Math.hypot(btx, btz) || 1;
+        btx /= bLen;
+        btz /= bLen;
+
+        const parallelDot = Math.abs(s.tx * btx + s.tz * btz);
+        if (parallelDot >= 0.78 && gap < bestGap) {
+          bestGap = gap;
+          bestCenterDist = centerDist;
+          bestHwB = hwB;
+          bestDiffDifficulty = pB.difficulty !== pA.difficulty;
+        }
       }
     }
 
-    // Redes naranjas continuas en pistas principales / expuestas (Bola, Tubo, Valdemartín, rojas/negras)
+    if (bestGap === Infinity) return null;
+    if (bestGap >= 3.5) {
+      return { gap: bestGap, offsetDist: hwA + 1.0, diffDifficulty: bestDiffDifficulty };
+    }
+    const seamDist = bestCenterDist * (hwA / (hwA + bestHwB));
+    return {
+      gap: bestGap,
+      offsetDist: Math.max(hwA * 0.65, seamDist - 0.85),
+      diffDifficulty: bestDiffDifficulty,
+    };
+  }
+
+  private collectPolesAndNets(
+    terrain: ProceduralTerrain,
+    piste: ProcessedPisteForProps,
+    pIdx: number,
+    allPistes: ProcessedPisteForProps[],
+    poles: PolePlacement[],
+    netStrips: THREE.Vector3[][]
+  ) {
+    const hwA = piste.width * 0.5;
+    const hw = hwA + 1.2;
+    const step = Math.max(4, Math.min(7, Math.floor(piste.samples.length / 18)));
+    const nLen = piste.samples.length;
+    const adjStart = Math.floor(nLen * 0.14);
+    const adjEnd = Math.floor(nLen * 0.86);
+
+    const tryPushPole = (px: number, pz: number, minSep: number) => {
+      const minSepSq = minSep * minSep;
+      for (let k = poles.length - 1; k >= 0; k--) {
+        const dx = poles[k].x - px;
+        const dz = poles[k].z - pz;
+        if (dx * dx + dz * dz < minSepSq) return;
+      }
+      poles.push({ x: px, y: terrain.getElevationAt(px, pz), z: pz, hex: piste.colorHex });
+    };
+
+    // Balizas finas de color en limites exteriores + divisoria discreta solo si colindan dificultades distintas
+    for (let i = 2; i < nLen - 2; i += step) {
+      const s = piste.samples[i];
+      const inMid = i >= adjStart && i <= adjEnd;
+
+      for (const side of [1, -1] as const) {
+        const lx = -s.tz * side;
+        const lz = s.tx * side;
+        const xOuter = s.x + lx * hw;
+        const zOuter = s.z + lz * hw;
+
+        if (terrain.samplePisteMaskAt(xOuter, zOuter) < 0.45) {
+          tryPushPole(xOuter, zOuter, 12.0);
+        } else if (inMid) {
+          const neighbor = this.findParallelNeighbor(s, side, hwA, pIdx, allPistes);
+          if (neighbor && neighbor.diffDifficulty) {
+            const xSep = s.x + lx * neighbor.offsetDist;
+            const zSep = s.z + lz * neighbor.offsetDist;
+            tryPushPole(xSep, zSep, 18.0);
+          }
+        }
+      }
+    }
+
+    // Redes naranjas unicamente en los limites exteriores expuestos (nunca en medio de dos pistas)
     const isMajorExposed =
       piste.difficulty === 'intermediate' ||
       piste.difficulty === 'advanced' ||
       piste.difficulty === 'expert' ||
       /bola|tubo|valdemart/i.test(piste.name);
+    const defaultSide: 1 | -1 = /valdemart/i.test(piste.name) ? -1 : 1;
 
-    if (isMajorExposed && piste.samples.length >= 24) {
+    if (isMajorExposed && nLen >= 24) {
       const strip: THREE.Vector3[] = [];
-      const side = /valdemart/i.test(piste.name) ? -1 : 1;
-      const iStart = Math.floor(piste.samples.length * 0.12);
-      const iEnd = Math.floor(piste.samples.length * 0.72);
-      for (let i = iStart; i <= iEnd; i += 2) {
+      const iStart = adjStart;
+      const iEndExp = Math.floor(nLen * 0.72);
+
+      const flushStrip = () => {
+        if (strip.length >= 2) netStrips.push(strip.slice());
+        strip.length = 0;
+      };
+
+      for (let i = iStart; i <= iEndExp; i += 2) {
         const s = piste.samples[i];
-        const lx = -s.tz * side;
-        const lz = s.tx * side;
+        const lx = -s.tz * defaultSide;
+        const lz = s.tx * defaultSide;
         const nx = s.x + lx * (hw + 1.4);
         const nz = s.z + lz * (hw + 1.4);
-        if (terrain.samplePisteMaskAt(nx, nz) < 0.42) {
-          strip.push(new THREE.Vector3(nx, terrain.getElevationAt(nx, nz), nz));
-        } else if (strip.length >= 2) {
-          netStrips.push(strip.slice());
-          strip.length = 0;
+
+        const neighborHere = this.findParallelNeighbor(s, defaultSide, hwA, pIdx, allPistes);
+        if (!neighborHere && terrain.samplePisteMaskAt(nx, nz) < 0.42) {
+          const pt = new THREE.Vector3(nx, terrain.getElevationAt(nx, nz), nz);
+          if (strip.length > 0 && pt.distanceTo(strip[strip.length - 1]) > 26) {
+            flushStrip();
+          }
+          strip.push(pt);
         } else {
-          strip.length = 0;
+          flushStrip();
         }
       }
-      if (strip.length >= 2) netStrips.push(strip);
+      flushStrip();
     }
   }
 
   private buildInstancedPoles(poles: PolePlacement[]) {
     if (poles.length === 0) return;
 
-    const poleGeo = new THREE.CylinderGeometry(0.09, 0.12, 2.35, 6);
-    poleGeo.translate(0, 1.1, 0);
+    const poleGeo = new THREE.CylinderGeometry(0.045, 0.055, 1.85, 6);
+    poleGeo.translate(0, 0.88, 0);
     const poleMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.05 });
     const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, poles.length);
     poleInst.castShadow = true;
@@ -343,8 +457,8 @@ export class ProceduralPistes {
       for (let i = 0; i < pts.length; i++) {
         const p = pts[i];
         if (i > 0) run += p.distanceTo(pts[i - 1]);
-        positions.push(p.x, p.y - 0.2, p.z);
-        positions.push(p.x, p.y + 1.7, p.z);
+        positions.push(p.x, p.y - 0.1, p.z);
+        positions.push(p.x, p.y + 1.15, p.z);
         uvs.push(run * 0.38, 0, run * 0.38, 1);
       }
       for (let i = 0; i < pts.length - 1; i++) {
