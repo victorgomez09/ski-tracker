@@ -2,6 +2,12 @@ import * as THREE from 'three';
 import { GeoProjection } from './GeoProjection.js';
 import { ResortDataPayload } from './ResortDataService.js';
 import { TerrariumDEM } from './TerrainTileLoader.js';
+import {
+  AlpineSnowUniforms,
+  MAX_LIVE_TRACK_PTS,
+  createAlpineSnowMaterial,
+  smoothstep,
+} from './AlpineSnowMaterial.js';
 
 interface ElevationAnchor {
   x: number;
@@ -9,11 +15,35 @@ interface ElevationAnchor {
   h: number;
 }
 
+export interface PisteBakeSample {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  s: number;
+}
+
+export interface PisteBakingInput {
+  width: number;
+  color: number;
+  samples: PisteBakeSample[];
+}
+
+interface LiveTrackPoint {
+  x: number;
+  z: number;
+  tx: number;
+  tz: number;
+  curv: number;
+}
+
 /**
  * Topografía 3D en escala real 1:1 (1 unidad = 1 metro):
  * - Prioriza DEM satelital real (AWS Terrain Tiles Terrarium) para reproducir fielmente
  *   los picos, laderas y valles exactos de cualquier estación (Valdesquí, Valdezcaray, Baqueira, etc.).
  * - Si no hay conexión, recurre a interpolación orográfica desde las cotas de remontes/pistas.
+ * - Renderiza la nieve mediante MeshStandardMaterial + shader GLSL alpino (sombras PCF reales,
+ *   corduroy paralelo a cada pista, huellas 3D talladas en vivo, destellos cristalinos y tono lavanda).
  */
 export class ProceduralTerrain {
   public mesh: THREE.Mesh;
@@ -21,6 +51,8 @@ export class ProceduralTerrain {
   public depth: number;
   public readonly segments: number;
   public verticalDropMeters = 420;
+  public readonly snowUniforms: AlpineSnowUniforms;
+  public readonly snowMaterial: THREE.MeshStandardMaterial;
 
   private demGrid: Float32Array | null = null;
   private demResolution = 0;
@@ -33,20 +65,81 @@ export class ProceduralTerrain {
   private customVerticalDrop = 420;
   private useValdesquiPreset = true;
 
-  constructor(width = 1200, depth = 1200, segments = 200) {
+  private pisteTexSize = 1024;
+  private pisteMaskFloat: Float32Array = new Float32Array(1024 * 1024);
+  private pisteDataTex: THREE.DataTexture;
+  private pisteColorTex: THREE.DataTexture;
+
+  private liveTrackPts: LiveTrackPoint[] = [];
+  private liveTrackPosArr: THREE.Vector2[] = [];
+  private liveTrackDirArr: THREE.Vector3[] = [];
+  private lastLiveX = 99999;
+  private lastLiveZ = 99999;
+
+  constructor(width = 1200, depth = 1200, segments = 340) {
     this.width = width;
     this.depth = depth;
     this.segments = segments;
 
+    this.pisteDataTex = this.createEmptyDataTexture(this.pisteTexSize, [0, 128, 0, 0]);
+    this.pisteColorTex = this.createEmptyDataTexture(this.pisteTexSize, [255, 255, 255, 0]);
+
+    for (let i = 0; i < MAX_LIVE_TRACK_PTS; i++) {
+      this.liveTrackPosArr.push(new THREE.Vector2(99999, 99999));
+      this.liveTrackDirArr.push(new THREE.Vector3(0, -1, 0));
+    }
+
+    this.snowUniforms = {
+      uSunDir: { value: new THREE.Vector3(0.7, 0.35, -0.4).normalize() },
+      uSunColor: { value: new THREE.Color(0xfff4e4) },
+      uPisteData: { value: this.pisteDataTex },
+      uPisteColor: { value: this.pisteColorTex },
+      uTerrainSize: { value: new THREE.Vector2(width, depth) },
+      uSnowBright: { value: new THREE.Color(0xfcfdff) },
+      uSnowMid: { value: new THREE.Color(0xeef2fa) },
+      uPisteSnow: { value: new THREE.Color(0xebf0f9) },
+      uShadowLavender: { value: new THREE.Color(0x8e9ec8) },
+      uGrooveAO: { value: new THREE.Color(0x98a9d4) },
+      uIceTint: { value: new THREE.Color(0x9bb6df) },
+      uGraniteColor: { value: new THREE.Color(0x525a66) },
+      uCorduroyDepth: { value: 1.25 },
+      uTrackDepth: { value: 1.30 },
+      uLavenderStrength: { value: 0.90 },
+      uRockAmount: { value: 0.0 },
+      uGlitterIntensity: { value: 1.0 },
+      uAerialHighlight: { value: 0.0 },
+      uLivePos: { value: this.liveTrackPosArr },
+      uLiveDir: { value: this.liveTrackDirArr },
+      uLiveCount: { value: 0 },
+      uLiveBounds: { value: new THREE.Vector4(99999, 99999, -99999, -99999) },
+    };
+
+    this.snowMaterial = createAlpineSnowMaterial(this.snowUniforms, false);
+
     const geometry = new THREE.PlaneGeometry(width, depth, segments, segments);
     geometry.rotateX(-Math.PI / 2);
-
     this.deformTerrain(geometry);
 
-    const material = this.createMountainMaterial();
-    this.mesh = new THREE.Mesh(geometry, material);
+    this.mesh = new THREE.Mesh(geometry, this.snowMaterial);
     this.mesh.receiveShadow = true;
     this.mesh.castShadow = true;
+  }
+
+  private createEmptyDataTexture(size: number, rgba: [number, number, number, number]): THREE.DataTexture {
+    const bytes = new Uint8Array(size * size * 4);
+    for (let i = 0; i < size * size; i++) {
+      const i4 = i * 4;
+      bytes[i4] = rgba[0];
+      bytes[i4 + 1] = rgba[1];
+      bytes[i4 + 2] = rgba[2];
+      bytes[i4 + 3] = rgba[3];
+    }
+    const tex = new THREE.DataTexture(bytes, size, size, THREE.RGBAFormat);
+    tex.magFilter = THREE.LinearFilter;
+    tex.minFilter = THREE.LinearMipmapLinearFilter;
+    tex.generateMipmaps = true;
+    tex.needsUpdate = true;
+    return tex;
   }
 
   public loadDEMGrid(grid: Float32Array, resolution: number, minAlt = 1860, maxAlt = 2280) {
@@ -144,6 +237,7 @@ export class ProceduralTerrain {
     const newSize = Math.max(1600, Math.min(22000, Math.ceil((maxAbs * 2.6) / 200) * 200));
     this.width = newSize;
     this.depth = newSize;
+    this.snowUniforms.uTerrainSize.value.set(this.width, this.depth);
 
     const oldGeom = this.mesh.geometry;
     const newGeom = new THREE.PlaneGeometry(newSize, newSize, this.segments, this.segments);
@@ -152,6 +246,258 @@ export class ProceduralTerrain {
 
     this.mesh.geometry = newGeom;
     oldGeom.dispose();
+    this.resetLiveTracks();
+  }
+
+  /**
+   * Hornea todas las pistas reales de la estación en las DataTextures del shader:
+   * - uPisteData: R = máscara pisada, GB = tangente 2D (para corduroy paralelo), A = trazadas pre-horneadas.
+   * - uPisteColor: RGB = color de dificultad oficial, A = factor de borde para Vista Aérea.
+   */
+  public bakePisteData(pistes: PisteBakingInput[]) {
+    const texSize = 2048;
+    this.pisteTexSize = texSize;
+
+    const total = texSize * texSize;
+    const maskFloat = new Float32Array(total);
+    const tanXFloat = new Float32Array(total);
+    const tanZFloat = new Float32Array(total);
+    const trackFloat = new Float32Array(total);
+    const colorR = new Uint8Array(total);
+    const colorG = new Uint8Array(total);
+    const colorB = new Uint8Array(total);
+    const colorEdge = new Float32Array(total);
+
+    const halfWWorld = this.width * 0.5;
+    const halfDWorld = this.depth * 0.5;
+    const cellSizeX = this.width / texSize;
+    const cellSizeZ = this.depth / texSize;
+    const cellSize = Math.max(cellSizeX, cellSizeZ);
+    const tmpCol = new THREE.Color();
+
+    pistes.forEach((piste, pIdx) => {
+      if (!piste.samples || piste.samples.length < 2) return;
+      tmpCol.setHex(piste.color);
+      const rByte = Math.round(tmpCol.r * 255);
+      const gByte = Math.round(tmpCol.g * 255);
+      const bByte = Math.round(tmpCol.b * 255);
+
+      const halfW = piste.width * 0.5;
+      const feather = Math.max(5.5, cellSize * 1.4);
+      const maxR = halfW + feather;
+      const rCellsX = Math.ceil(maxR / cellSizeX) + 1;
+      const rCellsZ = Math.ceil(maxR / cellSizeZ) + 1;
+
+      for (let sIdx = 0; sIdx < piste.samples.length; sIdx++) {
+        const smp = piste.samples[sIdx];
+        const nextSmp = piste.samples[Math.min(piste.samples.length - 1, sIdx + 1)];
+        const prevSmp = piste.samples[Math.max(0, sIdx - 1)];
+        const segHalf = Math.max(
+          7.0,
+          Math.hypot(nextSmp.x - prevSmp.x, nextSmp.z - prevSmp.z) * 0.45
+        );
+
+        const gx = ((smp.x + halfWWorld) / this.width) * texSize;
+        const gz = ((smp.z + halfDWorld) / this.depth) * texSize;
+        const cx = Math.floor(gx);
+        const cz = Math.floor(gz);
+
+        const x0 = Math.max(0, cx - rCellsX);
+        const x1 = Math.min(texSize - 1, cx + rCellsX);
+        const z0 = Math.max(0, cz - rCellsZ);
+        const z1 = Math.min(texSize - 1, cz + rCellsZ);
+
+        const lx = -smp.tz;
+        const lz = smp.tx;
+
+        for (let iz = z0; iz <= z1; iz++) {
+          const wz = (iz / texSize - 0.5) * this.depth;
+          const dz = wz - smp.z;
+          for (let ix = x0; ix <= x1; ix++) {
+            const wx = (ix / texSize - 0.5) * this.width;
+            const dx = wx - smp.x;
+
+            const along = dx * smp.tx + dz * smp.tz;
+            if (Math.abs(along) > segHalf) continue;
+
+            const lateral = dx * lx + dz * lz;
+            const absLat = Math.abs(lateral);
+            if (absLat > maxR) continue;
+
+            const mask = 1.0 - smoothstep(halfW - 3.0, maxR, absLat);
+            const idx = iz * texSize + ix;
+
+            if (mask > maskFloat[idx]) {
+              maskFloat[idx] = mask;
+              tanXFloat[idx] = smp.tx;
+              tanZFloat[idx] = smp.tz;
+              colorR[idx] = rByte;
+              colorG[idx] = gByte;
+              colorB[idx] = bByte;
+              colorEdge[idx] = smoothstep(halfW * 0.62, halfW + 1.5, absLat);
+            }
+
+            // Pre-hornear trazadas sinusoidales dobles de carving en el canal Alfa
+            if (mask > 0.25) {
+              const v = smp.s + along;
+              const ampBase = halfW * 0.52;
+              const c1 = Math.sin(v * 0.042 + pIdx * 1.7) * ampBase * 0.85;
+              const c2 = Math.cos(v * 0.056 - pIdx * 0.9) * ampBase * 0.72 + halfW * 0.14;
+              const c3 = Math.sin(v * 0.072 + 2.1 + pIdx) * ampBase * 0.58 - halfW * 0.18;
+
+              const d1 = Math.min(Math.abs(lateral - (c1 - 0.45)), Math.abs(lateral - (c1 + 0.45)));
+              const d2 = Math.min(Math.abs(lateral - (c2 - 0.45)), Math.abs(lateral - (c2 + 0.45)));
+              const d3 = Math.min(Math.abs(lateral - (c3 - 0.45)), Math.abs(lateral - (c3 + 0.45)));
+              const trackVar = Math.max(0.36, cellSize * cellSize * 0.22);
+
+              const trk =
+                Math.max(
+                  Math.exp(-(d1 * d1) / trackVar) * 0.92,
+                  Math.exp(-(d2 * d2) / trackVar) * 0.84,
+                  Math.exp(-(d3 * d3) / trackVar) * 0.72
+                ) * mask;
+
+              if (trk > trackFloat[idx]) {
+                trackFloat[idx] = trk;
+              }
+            }
+          }
+        }
+      }
+    });
+
+    const dataBytes = new Uint8Array(total * 4);
+    const colorBytes = new Uint8Array(total * 4);
+    for (let i = 0; i < total; i++) {
+      const m = maskFloat[i];
+      const tx = m > 0.01 ? tanXFloat[i] : 0.0;
+      const tz = m > 0.01 ? tanZFloat[i] : -1.0;
+      const i4 = i * 4;
+      dataBytes[i4] = Math.round(Math.max(0, Math.min(1, m)) * 255);
+      dataBytes[i4 + 1] = Math.round((tx * 0.5 + 0.5) * 255);
+      dataBytes[i4 + 2] = Math.round((tz * 0.5 + 0.5) * 255);
+      dataBytes[i4 + 3] = Math.round(Math.max(0, Math.min(1, trackFloat[i])) * 255);
+
+      colorBytes[i4] = m > 0.01 ? colorR[i] : 255;
+      colorBytes[i4 + 1] = m > 0.01 ? colorG[i] : 255;
+      colorBytes[i4 + 2] = m > 0.01 ? colorB[i] : 255;
+      colorBytes[i4 + 3] = Math.round(Math.max(0, Math.min(1, colorEdge[i])) * 255);
+    }
+
+    this.pisteMaskFloat = maskFloat;
+
+    this.pisteDataTex.dispose();
+    this.pisteDataTex = new THREE.DataTexture(dataBytes, texSize, texSize, THREE.RGBAFormat);
+    this.pisteDataTex.magFilter = THREE.LinearFilter;
+    this.pisteDataTex.minFilter = THREE.LinearMipmapLinearFilter;
+    this.pisteDataTex.generateMipmaps = true;
+    this.pisteDataTex.needsUpdate = true;
+
+    this.pisteColorTex.dispose();
+    this.pisteColorTex = new THREE.DataTexture(colorBytes, texSize, texSize, THREE.RGBAFormat);
+    this.pisteColorTex.magFilter = THREE.LinearFilter;
+    this.pisteColorTex.minFilter = THREE.LinearMipmapLinearFilter;
+    this.pisteColorTex.generateMipmaps = true;
+    this.pisteColorTex.needsUpdate = true;
+
+    this.snowUniforms.uPisteData.value = this.pisteDataTex;
+    this.snowUniforms.uPisteColor.value = this.pisteColorTex;
+  }
+
+  public samplePisteMaskAt(x: number, z: number): number {
+    const ix = Math.floor(((x + this.width * 0.5) / this.width) * this.pisteTexSize);
+    const iz = Math.floor(((z + this.depth * 0.5) / this.depth) * this.pisteTexSize);
+    if (ix < 0 || ix >= this.pisteTexSize || iz < 0 || iz >= this.pisteTexSize) return 0;
+    return this.pisteMaskFloat[iz * this.pisteTexSize + ix];
+  }
+
+  public resetLiveTracks() {
+    this.liveTrackPts = [];
+    this.lastLiveX = 99999;
+    this.lastLiveZ = 99999;
+    this.snowUniforms.uLiveCount.value = 0;
+    this.snowUniforms.uLiveBounds.value.set(99999, 99999, -99999, -99999);
+  }
+
+  public breakLiveTrack() {
+    this.lastLiveX = 99999;
+    this.lastLiveZ = 99999;
+  }
+
+  public pushLiveTrackPoint(x: number, z: number, heading: number, steerInput: number) {
+    const dist = Math.hypot(x - this.lastLiveX, z - this.lastLiveZ);
+    if (dist < 1.35) return;
+
+    // Si venimos de un salto o teletransporte (> 10 m), iniciar trazo limpio sin conectar
+    if (dist > 10.0 && this.lastLiveX < 90000) {
+      this.lastLiveX = x;
+      this.lastLiveZ = z;
+      return;
+    }
+
+    const tx = Math.sin(heading);
+    const tz = Math.cos(heading);
+    const curv = Math.max(-1.2, Math.min(1.2, steerInput * 1.1));
+
+    this.liveTrackPts.push({ x, z, tx, tz, curv });
+    if (this.liveTrackPts.length > MAX_LIVE_TRACK_PTS) {
+      this.liveTrackPts.shift();
+    }
+
+    let minX = 99999;
+    let minZ = 99999;
+    let maxX = -99999;
+    let maxZ = -99999;
+    for (let i = 0; i < this.liveTrackPts.length; i++) {
+      const p = this.liveTrackPts[i];
+      this.liveTrackPosArr[i].set(p.x, p.z);
+      this.liveTrackDirArr[i].set(p.tx, p.tz, p.curv);
+      if (p.x < minX) minX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+
+    this.snowUniforms.uLiveCount.value = this.liveTrackPts.length;
+    this.snowUniforms.uLiveBounds.value.set(minX, minZ, maxX, maxZ);
+    this.lastLiveX = x;
+    this.lastLiveZ = z;
+  }
+
+  public setSunDirection(dir: THREE.Vector3) {
+    this.snowUniforms.uSunDir.value.copy(dir).normalize();
+  }
+
+  public setSunColor(color: THREE.Color) {
+    this.snowUniforms.uSunColor.value.copy(color);
+  }
+
+  public setCorduroyDepth(val: number) {
+    this.snowUniforms.uCorduroyDepth.value = val;
+  }
+
+  public setTrackDepth(val: number) {
+    this.snowUniforms.uTrackDepth.value = val;
+  }
+
+  public setLavenderStrength(val: number) {
+    this.snowUniforms.uLavenderStrength.value = val;
+  }
+
+  public setRockAmount(val: number) {
+    this.snowUniforms.uRockAmount.value = val;
+  }
+
+  public setGlitterIntensity(val: number) {
+    this.snowUniforms.uGlitterIntensity.value = val;
+  }
+
+  public setAerialHighlight(enabled: boolean) {
+    this.snowUniforms.uAerialHighlight.value = enabled ? 1.0 : 0.0;
+  }
+
+  public setWireframe(enabled: boolean) {
+    this.snowMaterial.wireframe = enabled;
   }
 
   private deformTerrain(geometry: THREE.PlaneGeometry) {
@@ -167,6 +513,15 @@ export class ProceduralTerrain {
     geometry.computeVertexNormals();
     geometry.computeBoundingBox();
     geometry.computeBoundingSphere();
+  }
+
+  public getNormalAt(x: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {
+    const e = 3.5;
+    const hL = this.getElevationAt(x - e, z);
+    const hR = this.getElevationAt(x + e, z);
+    const hD = this.getElevationAt(x, z - e);
+    const hU = this.getElevationAt(x, z + e);
+    return out.set(hL - hR, 2.0 * e, hD - hU).normalize();
   }
 
   public getElevationAt(x: number, z: number): number {
@@ -283,135 +638,5 @@ export class ProceduralTerrain {
 
     // Cota base mínima en Prado Llano
     return Math.max(14, totalHeight + 14);
-  }
-
-  private createMountainMaterial(): THREE.ShaderMaterial {
-    return new THREE.ShaderMaterial({
-      lights: false,
-      uniforms: {
-        snowColor: { value: new THREE.Color(0xffffff) },
-        skyColor: { value: new THREE.Color(0xf1f5f9) },
-        sunColor: { value: new THREE.Color(0xffffff) },
-        rockColor: { value: new THREE.Color(0x646e78) },
-        rockDark: { value: new THREE.Color(0x3a424d) },
-        sunDirection: { value: new THREE.Vector3(0.45, 0.78, 0.42).normalize() },
-        sunIntensity: { value: 1.0 },
-        fogColor: { value: new THREE.Color(0xdce8f4) },
-        fogDensity: { value: 0.00016 },
-      },
-      vertexShader: `
-        varying vec3 vNormal;
-        varying vec3 vWorldPosition;
-
-        void main() {
-          vNormal = normalize((modelMatrix * vec4(normal, 0.0)).xyz);
-          vec4 worldPos = modelMatrix * vec4(position, 1.0);
-          vWorldPosition = worldPos.xyz;
-          gl_Position = projectionMatrix * viewMatrix * worldPos;
-        }
-      `,
-      fragmentShader: `
-        uniform vec3 snowColor;
-        uniform vec3 skyColor;
-        uniform vec3 sunColor;
-        uniform vec3 rockColor;
-        uniform vec3 rockDark;
-        uniform vec3 sunDirection;
-        uniform float sunIntensity;
-        uniform vec3 fogColor;
-        uniform float fogDensity;
-
-        varying vec3 vNormal;
-        varying vec3 vWorldPosition;
-
-        float hash21(vec2 p) {
-          p = fract(p * vec2(127.1, 311.7));
-          p += dot(p, p + 34.23);
-          return fract(p.x * p.y);
-        }
-
-        float noise2D(vec2 p) {
-          vec2 i = floor(p);
-          vec2 f = fract(p);
-          f = f * f * (3.0 - 2.0 * f);
-          float a = hash21(i);
-          float b = hash21(i + vec2(1.0, 0.0));
-          float c = hash21(i + vec2(0.0, 1.0));
-          float d = hash21(i + vec2(1.0, 1.0));
-          return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
-        }
-
-        float fbmRock(vec2 p) {
-          float v = 0.0;
-          v += noise2D(p) * 0.55;
-          v += noise2D(p * 2.3 + 4.1) * 0.30;
-          v += noise2D(p * 5.7 - 1.9) * 0.15;
-          return v;
-        }
-
-        void main() {
-          float slope = clamp(vNormal.y, 0.0, 1.0);
-
-          // Textura triplanar procedural para roca granítica en cortados y crestas
-          vec3 blendW = abs(vNormal);
-          blendW = pow(blendW, vec3(4.0));
-          blendW /= max(0.001, blendW.x + blendW.y + blendW.z);
-
-          float rx = fbmRock(vWorldPosition.zy * 0.06);
-          float ry = fbmRock(vWorldPosition.xz * 0.06);
-          float rz = fbmRock(vWorldPosition.xy * 0.06);
-          float rockPattern = rx * blendW.x + ry * blendW.y + rz * blendW.z;
-          float rockStrata = noise2D(vec2(vWorldPosition.y * 0.18, rockPattern * 3.0));
-
-          float rockFactor = smoothstep(0.62, 0.34, slope + (rockPattern - 0.5) * 0.12);
-
-          // Micro-relieve de nieve polvo virgen (sastrugi / ondas suaves de viento)
-          float snowRipples = noise2D(vWorldPosition.xz * 0.16) * 0.6 + noise2D(vWorldPosition.xz * 0.45) * 0.4;
-          vec3 snowNormal = normalize(vNormal + vec3((snowRipples - 0.5) * 0.14, 0.0, (snowRipples - 0.5) * 0.14));
-
-          float NdotL = dot(snowNormal, sunDirection);
-          float halfLambert = clamp(NdotL * 0.5 + 0.5, 0.0, 1.0);
-          float directSun = smoothstep(0.18, 0.74, halfLambert);
-
-          float skyFactor = clamp(vNormal.y * 0.5 + 0.5, 0.0, 1.0);
-          vec3 ambientReflection = mix(skyColor * 0.96, vec3(1.0, 1.0, 1.0), skyFactor);
-
-          vec3 snowAlbedo = snowColor * (0.98 + snowRipples * 0.04);
-          vec3 litSnow = mix(
-            snowAlbedo * ambientReflection * 0.98,
-            snowAlbedo * (ambientReflection * 0.44 + sunColor * 0.86 * sunIntensity),
-            directSun
-          );
-
-          vec3 graniteAlbedo = mix(rockDark, rockColor, rockPattern * 0.75 + rockStrata * 0.25);
-          vec3 litRock = mix(
-            graniteAlbedo * ambientReflection * 0.65,
-            graniteAlbedo * (ambientReflection * 0.28 + sunColor * 0.80 * sunIntensity),
-            directSun
-          );
-
-          vec3 finalColor = mix(litSnow, litRock, rockFactor);
-
-          // Brillo especular + destellos cristalinos en nieve polvo
-          vec3 viewDir = normalize(cameraPosition - vWorldPosition);
-          vec3 halfVec = normalize(sunDirection + viewDir);
-          float spec = pow(max(dot(snowNormal, halfVec), 0.0), 28.0) * directSun * (1.0 - rockFactor);
-
-          vec2 glintCell = floor(vWorldPosition.xz * 5.0);
-          float glintRand = hash21(glintCell + floor(viewDir.xz * 4.0));
-          float closeMask = 1.0 - smoothstep(15.0, 90.0, length(cameraPosition - vWorldPosition));
-          float glint = smoothstep(0.982, 1.0, glintRand) * directSun * (1.0 - rockFactor) * closeMask * 0.4;
-
-          finalColor += vec3(0.16 * spec + glint);
-
-          // Niebla atmosférica exponencial sincronizada con WeatherAtmosphere
-          float dist = length(cameraPosition - vWorldPosition);
-          float fogFactor = 1.0 - exp(-fogDensity * fogDensity * dist * dist);
-          finalColor = mix(finalColor, fogColor, clamp(fogFactor, 0.0, 1.0));
-
-          gl_FragColor = vec4(finalColor, 1.0);
-        }
-      `,
-    });
   }
 }

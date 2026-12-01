@@ -21,9 +21,9 @@ export class SkiTracksTrail {
     geom.rotateX(-Math.PI / 2);
 
     const mat = new THREE.MeshBasicMaterial({
-      color: 0xc2ccd9, // Sombra nival neutra sutil del surco prensado
+      color: 0x98a9d4, // Tono lavanda-hielo sutil acorde al sombreado alpino del terreno
       transparent: true,
-      opacity: 0.65,
+      opacity: 0.36,
       depthWrite: false,
       polygonOffset: true,
       polygonOffsetFactor: -14.0,

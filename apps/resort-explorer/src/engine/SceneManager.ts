@@ -12,7 +12,6 @@ import { TerrainTileLoader } from './TerrainTileLoader.js';
 import { TacticalMinimap } from './TacticalMinimap.js';
 import { WeatherAtmosphere, WeatherMode } from './WeatherAtmosphere.js';
 import { MountainTraffic } from './MountainTraffic.js';
-import { SkiTracksTrail } from './SkiTracksTrail.js';
 import { GraphicsConfig, GraphicsSettings, QualityPreset } from './GraphicsSettings.js';
 import { MultiplayerManager, MultiplayerSessionConfig, PeerSummary } from './MultiplayerManager.js';
 
@@ -34,7 +33,6 @@ export class SceneManager {
   private activeResortName = 'Valdesquí';
   private weather!: WeatherAtmosphere;
   private traffic!: MountainTraffic;
-  private tracks!: SkiTracksTrail;
   private sunLight!: THREE.DirectionalLight;
   private graphicsSettings: GraphicsSettings = new GraphicsSettings();
   private activeLiveWeather: LiveWeatherInfo | null = null;
@@ -64,7 +62,7 @@ export class SceneManager {
       this.projection.setBounds(resortData.bbox[0], resortData.bbox[1], resortData.bbox[2], resortData.bbox[3]);
     }
 
-    // Renderer con sombras suaves PCFSoftShadowMap (Fase 10.12)
+    // Renderer con sombras suaves PCFSoftShadowMap y AgX Tone Mapping alpino
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas,
       antialias: true,
@@ -72,18 +70,19 @@ export class SceneManager {
     });
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.18;
+    this.renderer.toneMapping =
+      (THREE as unknown as { AgXToneMapping?: THREE.ToneMapping }).AgXToneMapping !== undefined
+        ? (THREE as unknown as { AgXToneMapping: THREE.ToneMapping }).AgXToneMapping
+        : THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.04;
 
-    // Scene con cielo alpino luminoso y niebla ligera para abarcar estaciones extensas
+    // Scene con cielo alpino lavanda y niebla atmosférica
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0xcde2f5);
-    this.scene.fog = new THREE.FogExp2(0xdce8f4, 0.00016);
-
-    // Entorno PBR procedural (reflejos reales del cielo y sol en visera, esquís, pilonas y casetas)
-    this.setupPBREnvironment();
+    this.scene.background = new THREE.Color(0xdce0f0);
+    this.scene.fog = new THREE.FogExp2(0xdce0f0, 0.00048);
 
     // Camera con plano lejano amplio (25 km) para dominios de hasta 270+ pistas
     this.camera = new THREE.PerspectiveCamera(45, window.innerWidth / window.innerHeight, 0.5, 25000);
@@ -121,70 +120,44 @@ export class SceneManager {
     requestAnimationFrame(this.animate);
   }
 
-  private setupPBREnvironment() {
-    const pmrem = new THREE.PMREMGenerator(this.renderer);
-    const envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0xdbeafe);
-
-    const skyDome = new THREE.Mesh(
-      new THREE.SphereGeometry(50, 16, 12),
-      new THREE.MeshBasicMaterial({ color: 0xbae6fd, side: THREE.BackSide })
-    );
-    const groundBounce = new THREE.Mesh(
-      new THREE.PlaneGeometry(100, 100),
-      new THREE.MeshBasicMaterial({ color: 0xf8fafc })
-    );
-    groundBounce.rotation.x = -Math.PI / 2;
-    groundBounce.position.y = -5;
-
-    const sunOrb = new THREE.Mesh(
-      new THREE.SphereGeometry(4, 12, 12),
-      new THREE.MeshBasicMaterial({ color: 0xffffff })
-    );
-    sunOrb.position.set(18, 30, 14);
-
-    envScene.add(skyDome, groundBounce, sunOrb);
-    this.scene.environment = pmrem.fromScene(envScene, 0.04).texture;
-    this.scene.environmentIntensity = 0.75;
-    pmrem.dispose();
-  }
-
   private setupLighting() {
-    const ambientLight = new THREE.AmbientLight(0xf1f5f9, 1.0);
-    this.scene.add(ambientLight);
+    const hemiLight = new THREE.HemisphereLight(0xe4ecff, 0x7b8db8, 1.02);
+    this.scene.add(hemiLight);
 
-    this.sunLight = new THREE.DirectionalLight(0xfffcf5, 1.45);
+    this.sunLight = new THREE.DirectionalLight(0xfff4e4, 1.72);
     this.sunLight.position.set(450, 800, 350);
     this.sunLight.castShadow = true;
     this.sunLight.shadow.mapSize.width = 2048;
     this.sunLight.shadow.mapSize.height = 2048;
-    this.sunLight.shadow.camera.near = 10;
-    this.sunLight.shadow.camera.far = 2500;
-    this.sunLight.shadow.camera.left = -95;
-    this.sunLight.shadow.camera.right = 95;
-    this.sunLight.shadow.camera.top = 95;
-    this.sunLight.shadow.camera.bottom = -95;
-    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.camera.near = 20;
+    this.sunLight.shadow.camera.far = 2200;
+    const shadowHalf = 320;
+    this.sunLight.shadow.camera.left = -shadowHalf;
+    this.sunLight.shadow.camera.right = shadowHalf;
+    this.sunLight.shadow.camera.top = shadowHalf;
+    this.sunLight.shadow.camera.bottom = -shadowHalf;
+    this.sunLight.shadow.bias = -0.0004;
+    this.sunLight.shadow.normalBias = 0.08;
+    this.sunLight.shadow.radius = 2.4;
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
 
-    const bounceSnowLight = new THREE.DirectionalLight(0xf8fafc, 0.5);
+    const bounceSnowLight = new THREE.DirectionalLight(0xdce6fa, 0.0);
     bounceSnowLight.position.set(-400, 120, -400);
     this.scene.add(bounceSnowLight);
 
-    this.weather = new WeatherAtmosphere(this.scene, ambientLight, this.sunLight, bounceSnowLight);
+    this.weather = new WeatherAtmosphere(this.scene, hemiLight, this.sunLight, bounceSnowLight);
   }
 
   private initWorld() {
     const resortData = ResortDataService.getActiveResort();
 
-    this.terrain = new ProceduralTerrain(2600, 2600, 220);
+    this.terrain = new ProceduralTerrain(2600, 2600, 340);
     this.scene.add(this.terrain.mesh);
-    this.weather?.bindTerrainMaterial(this.terrain.mesh.material as THREE.ShaderMaterial);
+    this.weather?.bindTerrain(this.terrain);
 
     this.pistes = new ProceduralPistes(this.terrain, this.projection, resortData.pistes);
     this.scene.add(this.pistes.group);
-    this.weather?.bindPisteMaterials(this.pistes.getPisteMaterials());
 
     this.lifts = new ProceduralLifts(this.terrain, this.projection, resortData.lifts, true);
     this.scene.add(this.lifts.group);
@@ -192,7 +165,11 @@ export class SceneManager {
     this.vegetation = new ProceduralVegetation(this.terrain, 2600, 550);
     this.scene.add(this.vegetation.group);
 
-    this.pois = new ProceduralPOIs(this.terrain, this.projection, resortData.pois || []);
+    const initialSpawns = this.computeResortSpawns(resortData);
+    this.pois = new ProceduralPOIs(this.terrain, this.projection, resortData.pois || [], {
+      x: initialSpawns.baseX,
+      z: initialSpawns.baseZ,
+    });
     this.scene.add(this.pois.group);
 
     this.traffic = new MountainTraffic(this.terrain, this.projection, resortData.pistes);
@@ -200,9 +177,6 @@ export class SceneManager {
 
     // Aplicar perfil gráfico inicial detectado según dispositivo
     this.applyGraphicsConfig(this.graphicsSettings.getConfig());
-
-    this.tracks = new SkiTracksTrail();
-    this.scene.add(this.tracks.group);
 
     this.multiplayer = new MultiplayerManager((status, peerCount) => {
       const badge = document.getElementById('mp-status-badge');
@@ -227,6 +201,15 @@ export class SceneManager {
     this.skier = new SkierController(this.terrain, this.pistes);
     this.skier.setAltitudeRange(resortData.base_altitude, resortData.summit_altitude);
     this.skier.setRideableLifts(this.lifts.getRideableLifts());
+    this.skier.setSpawnPoints(
+      initialSpawns.baseX,
+      initialSpawns.baseZ,
+      initialSpawns.baseHeading,
+      initialSpawns.summitX,
+      initialSpawns.summitZ,
+      initialSpawns.summitHeading
+    );
+    this.skier.respawnAtBase();
     this.skier.avatar.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         obj.castShadow = true;
@@ -236,7 +219,7 @@ export class SceneManager {
     this.scene.add(this.skier.particles.points);
 
     this.minimap = new TacticalMinimap((tx, tz, heading) => {
-      if (this.tracks) this.tracks.breakStroke();
+      this.terrain?.breakLiveTrack();
       this.skier.teleportTo(tx, tz, heading);
       if (this.mode === 'orbit') {
         this.setMode('skier');
@@ -289,20 +272,21 @@ export class SceneManager {
     // 4. Reconstruir pistas, remontes, POIs y vegetación sobre la topografía real
     if (this.pistes && data.pistes) {
       this.pistes.rebuild(this.terrain, this.projection, data.pistes);
-      this.weather?.bindPisteMaterials(this.pistes.getPisteMaterials());
     }
     if (this.lifts && data.lifts) {
       this.lifts.rebuild(this.terrain, this.projection, data.lifts, isValdesqui);
     }
+    const spawns = this.computeResortSpawns(data);
     if (this.pois) {
-      this.pois.rebuild(this.terrain, this.projection, data.pois || []);
+      this.pois.rebuild(this.terrain, this.projection, data.pois || [], {
+        x: spawns.baseX,
+        z: spawns.baseZ,
+      });
     }
     if (this.traffic && data.pistes) {
       this.traffic.rebuild(this.terrain, this.projection, data.pistes);
     }
-    if (this.tracks) {
-      this.tracks.clear();
-    }
+    this.terrain?.resetLiveTracks();
     if (this.vegetation && this.terrain) {
       this.vegetation.rebuild(this.terrain);
     }
@@ -311,8 +295,14 @@ export class SceneManager {
     if (this.skier) {
       this.skier.setAltitudeRange(data.base_altitude, data.summit_altitude);
       this.skier.setRideableLifts(this.lifts ? this.lifts.getRideableLifts() : []);
-      const { baseX, baseZ, baseHeading, summitX, summitZ, summitHeading } = this.computeResortSpawns(data);
-      this.skier.setSpawnPoints(baseX, baseZ, baseHeading, summitX, summitZ, summitHeading);
+      this.skier.setSpawnPoints(
+        spawns.baseX,
+        spawns.baseZ,
+        spawns.baseHeading,
+        spawns.summitX,
+        spawns.summitZ,
+        spawns.summitHeading
+      );
       this.skier.respawnAtBase();
     }
 
@@ -530,7 +520,7 @@ export class SceneManager {
   }
 
   public respawnSkier(target: 'base' | 'summit' = 'base') {
-    if (this.tracks) this.tracks.breakStroke();
+    this.terrain?.breakLiveTrack();
     if (this.skier) {
       if (target === 'summit') {
         this.skier.respawnAtSummit();
@@ -538,6 +528,35 @@ export class SceneManager {
         this.skier.respawnAtBase();
       }
     }
+  }
+
+  public setSunAngle(deg: number) {
+    this.weather?.setSunAngle(deg);
+  }
+
+  public setLavenderStrength(val: number) {
+    this.weather?.setLavenderStrength(val);
+  }
+
+  public setCorduroyDepth(val: number) {
+    this.terrain?.setCorduroyDepth(val);
+  }
+
+  public setTrackDepth(val: number) {
+    this.terrain?.setTrackDepth(val);
+  }
+
+  public setRockAmount(val: number) {
+    this.terrain?.setRockAmount(val);
+  }
+
+  public setShaderWireframe(enabled: boolean) {
+    this.terrain?.setWireframe(enabled);
+    this.vegetation?.setWireframe(enabled);
+  }
+
+  public getDrawCalls(): number {
+    return this.renderer.info.render.calls;
   }
 
   public getGraphicsConfig(): GraphicsConfig {
@@ -669,7 +688,7 @@ export class SceneManager {
     if (!this.multiplayer || !this.skier) return false;
     const pos = this.multiplayer.getPeerPosition(userId);
     if (!pos) return false;
-    if (this.tracks) this.tracks.breakStroke();
+    this.terrain?.breakLiveTrack();
     this.skier.teleportTo(pos.x, pos.z, pos.heading);
     if (this.mode === 'orbit') this.setMode('skier');
     return true;
@@ -771,6 +790,10 @@ export class SceneManager {
       this.fpsAccum = 0;
       const fpsEl = document.getElementById('graphics-fps-val');
       if (fpsEl) fpsEl.textContent = `${this.currentFps} FPS`;
+      const shaderFpsEl = document.getElementById('shader-hud-fps');
+      if (shaderFpsEl) shaderFpsEl.textContent = String(this.currentFps);
+      const shaderCallsEl = document.getElementById('shader-hud-calls');
+      if (shaderCallsEl) shaderCallsEl.textContent = String(this.renderer.info.render.calls);
     }
 
     if (this.isPaused) {
@@ -787,25 +810,18 @@ export class SceneManager {
 
     if (this.mode === 'skier' && this.skier) {
       const telemetry = this.skier.update(delta, this.camera);
-      if (this.tracks) {
-        if (telemetry.ridingLiftName) {
-          this.tracks.breakStroke();
-        } else {
-          this.tracks.addPoint(
-            this.skier.position,
-            this.skier.heading,
-            this.skier.isGrounded,
-            telemetry.skidIntensity,
-            telemetry.riderMode
-          );
-        }
+      if ((telemetry.ridingLiftName && !telemetry.isDragLift) || !this.skier.isGrounded) {
+        this.terrain?.breakLiveTrack();
+      } else {
+        this.terrain?.pushLiveTrackPoint(
+          this.skier.position.x,
+          this.skier.position.z,
+          this.skier.heading,
+          telemetry.steerInput
+        );
       }
-      // Seguir al esquiador con el frustum de sombras para mantener máxima nitidez alrededor
-      if (this.sunLight) {
-        this.sunLight.target.position.copy(this.skier.position);
-        const sunDir = this.sunLight.position.clone().normalize();
-        this.sunLight.position.copy(this.skier.position).addScaledVector(sunDir, 600);
-      }
+      // Seguir al esquiador con el frustum de sombras estabilizado (snapping)
+      this.weather?.setShadowAnchor(this.skier.position);
       if (this.minimap) {
         this.minimap.update(this.skier.position.x, this.skier.position.z, this.skier.heading);
       }
@@ -915,9 +931,12 @@ export class SceneManager {
           liftBanner.style.display = 'none';
         }
       }
-    } else if (this.mode === 'orbit' && !this.isPointerDown) {
-      this.orbitAngle += 0.0008;
-      this.updateOrbitCamera();
+    } else if (this.mode === 'orbit') {
+      if (!this.isPointerDown) {
+        this.orbitAngle += 0.0008;
+        this.updateOrbitCamera();
+      }
+      this.weather?.setShadowAnchor(new THREE.Vector3(0, (this.terrain?.verticalDropMeters || 300) * 0.4, 0));
     }
 
     if (this.weather) {

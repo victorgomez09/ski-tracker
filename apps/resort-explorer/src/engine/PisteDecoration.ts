@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { getOrangeNetTexture } from './AlpineSnowMaterial.js';
 
 export interface JunctionSignEntry {
   pisteName: string;
@@ -15,6 +16,7 @@ export class PisteDecoration {
   private static discMatCache = new Map<string, THREE.MeshStandardMaterial>();
   private static readonly poleDarkMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.5 });
   private static readonly orangeCapMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.3 });
+  private static safetyNetMat: THREE.MeshStandardMaterial | null = null;
 
   private static getNumberedDiscMaterial(pisteNumber: string, colorHex: number): THREE.MeshStandardMaterial {
     const key = `${pisteNumber}_${colorHex}`;
@@ -209,15 +211,27 @@ export class PisteDecoration {
     const yaw = Math.atan2(dir.x, dir.z);
     group.rotation.y = yaw - Math.PI / 2;
 
+    if (!this.safetyNetMat) {
+      this.safetyNetMat = new THREE.MeshStandardMaterial({
+        map: getOrangeNetTexture(),
+        transparent: true,
+        alphaTest: 0.2,
+        side: THREE.DoubleSide,
+        roughness: 0.82,
+      });
+      this.safetyNetMat.userData.shared = true;
+    }
+
     const netGeom = new THREE.PlaneGeometry(length, netHeight);
-    const netMat = new THREE.MeshBasicMaterial({
-      color: 0xff6b00,
-      side: THREE.DoubleSide,
-      transparent: true,
-      opacity: 0.85,
-    });
-    const netMesh = new THREE.Mesh(netGeom, netMat);
+    const uvAttr = netGeom.attributes.uv;
+    for (let i = 0; i < uvAttr.count; i++) {
+      uvAttr.setX(i, uvAttr.getX(i) * length * 0.38);
+    }
+    uvAttr.needsUpdate = true;
+
+    const netMesh = new THREE.Mesh(netGeom, this.safetyNetMat);
     netMesh.position.y = netHeight / 2 + 0.15;
+    netMesh.castShadow = true;
     group.add(netMesh);
 
     const poleGeom = new THREE.CylinderGeometry(0.05, 0.05, netHeight + 0.35, 6);
@@ -225,8 +239,10 @@ export class PisteDecoration {
 
     const p1 = new THREE.Mesh(poleGeom, poleMat);
     p1.position.set(-length / 2, (netHeight + 0.35) / 2, 0);
+    p1.castShadow = true;
     const p2 = new THREE.Mesh(poleGeom, poleMat);
     p2.position.set(length / 2, (netHeight + 0.35) / 2, 0);
+    p2.castShadow = true;
 
     group.add(p1, p2);
 

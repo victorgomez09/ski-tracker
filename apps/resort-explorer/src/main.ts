@@ -200,6 +200,59 @@ window.addEventListener('DOMContentLoaded', () => {
     if (stanceSel) stanceSel.value = cfg.snowboardStance || 'regular';
   };
 
+  // Panel plegable de Ajustes del Shader Alpino
+  const shaderBtn = document.getElementById('btn-toggle-shader');
+  const shaderDrawer = document.getElementById('shader-drawer');
+  let shaderOpen = false;
+  shaderBtn?.addEventListener('click', () => {
+    shaderOpen = !shaderOpen;
+    if (shaderDrawer) shaderDrawer.style.display = shaderOpen ? 'flex' : 'none';
+    shaderBtn.setAttribute('aria-expanded', String(shaderOpen));
+  });
+
+  document.getElementById('sl-sun')?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    const label = document.getElementById('val-sun');
+    if (label) label.textContent = `${val}°`;
+    manager.setSunAngle(val);
+  });
+
+  document.getElementById('sl-lavender')?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    const label = document.getElementById('val-lavender');
+    if (label) label.textContent = `${Math.round(val * 100)}%`;
+    manager.setLavenderStrength(val);
+  });
+
+  document.getElementById('sl-corduroy')?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    const label = document.getElementById('val-corduroy');
+    if (label) label.textContent = val.toFixed(2);
+    manager.setCorduroyDepth(val);
+  });
+
+  document.getElementById('sl-track')?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    const label = document.getElementById('val-track');
+    if (label) label.textContent = val.toFixed(2);
+    manager.setTrackDepth(val);
+  });
+
+  document.getElementById('sl-rock')?.addEventListener('input', (e) => {
+    const val = parseFloat((e.target as HTMLInputElement).value);
+    const label = document.getElementById('val-rock');
+    if (label) label.textContent = `${Math.round(val * 100)}%`;
+    manager.setRockAmount(val);
+  });
+
+  let wireframeOn = false;
+  const wireframeBtn = document.getElementById('btn-wireframe');
+  wireframeBtn?.addEventListener('click', () => {
+    wireframeOn = !wireframeOn;
+    wireframeBtn.classList.toggle('active', wireframeOn);
+    manager.setShaderWireframe(wireframeOn);
+  });
+
   document.getElementById('btn-open-gfx')?.addEventListener('click', openGraphicsModal);
   document.getElementById('gfx-close-btn')?.addEventListener('click', closeGraphicsModal);
 

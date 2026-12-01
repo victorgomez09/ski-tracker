@@ -3,6 +3,7 @@ import { ProceduralPBR } from './ProceduralPBR.js';
 
 export type RiderMode = 'ski' | 'snowboard';
 export type SnowboardStance = 'regular' | 'goofy';
+export type LiftPoseMode = 'chair' | 'drag' | 'carpet';
 
 export interface AvatarPoseInput {
   roll: number;
@@ -39,6 +40,7 @@ export class SkierAvatar {
   private rightPoleGroup: THREE.Group = new THREE.Group();
   private skiGroupNodes: THREE.Group[] = [];
   private snowboardGroup: THREE.Group = new THREE.Group();
+  private perchaGroup: THREE.Group = new THREE.Group();
 
   private riderMode: RiderMode = 'ski';
   private stance: SnowboardStance = 'regular';
@@ -271,6 +273,151 @@ export class SkierAvatar {
 
     buildArm(-1, this.leftArm, this.leftPoleGroup);
     buildArm(1, this.rightArm, this.rightPoleGroup);
+
+    // 5. Percha de telesquí (oculta salvo al subir en un remonte de arrastre)
+    const perchaDisc = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.16, 0.16, 0.06, 10),
+      skiAccentMat
+    );
+    perchaDisc.position.set(0, 0.72, -0.05);
+    const perchaStem = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.018, 0.016, 6.2, 6),
+      poleMat
+    );
+    perchaStem.position.set(0, 3.82, 0.18);
+    perchaStem.rotation.x = 0.075;
+    this.perchaGroup.add(perchaDisc, perchaStem);
+    this.perchaGroup.visible = false;
+    this.bodyPivot.add(this.perchaGroup);
+  }
+
+  private restoreStandingRig() {
+    this.bodyPivot.position.set(0, 0, 0);
+    this.bodyPivot.rotation.set(0, 0, 0);
+
+    this.skiGroupNodes.forEach((ski, idx) => {
+      ski.position.set(idx === 0 ? -0.17 : 0.17, 0.025, 0);
+      ski.rotation.set(0, 0, 0);
+    });
+    this.snowboardGroup.position.set(0, 0.025, 0);
+    this.snowboardGroup.rotation.set(0, 0, 0);
+
+    this.leftPoleGroup.rotation.set(1.15, 0, -0.12);
+    this.rightPoleGroup.rotation.set(1.15, 0, 0.12);
+
+    if (this.riderMode === 'snowboard') {
+      const sign = this.stance === 'regular' ? 1 : -1;
+      const frontZ = 0.27;
+      const backZ = -0.27;
+      if (this.stance === 'regular') {
+        this.leftShin.position.set(0, 0.19, frontZ);
+        this.rightShin.position.set(0, 0.19, backZ);
+      } else {
+        this.rightShin.position.set(0, 0.19, frontZ);
+        this.leftShin.position.set(0, 0.19, backZ);
+      }
+      this.leftShin.rotation.set(0.24, sign * (Math.PI / 2), 0);
+      this.rightShin.rotation.set(0.24, sign * (Math.PI / 2), 0);
+    } else {
+      this.leftShin.position.set(-0.17, 0.22, -0.04);
+      this.rightShin.position.set(0.17, 0.22, -0.04);
+      this.leftShin.rotation.set(0.28, 0, 0);
+      this.rightShin.rotation.set(0.28, 0, 0);
+    }
+    this.leftThigh.rotation.set(-0.45, 0, 0);
+    this.rightThigh.rotation.set(-0.45, 0, 0);
+    this.hipsGroup.position.set(0, 0.84, -0.04);
+    this.hipsGroup.rotation.set(0, 0, 0);
+    this.torsoGroup.rotation.set(0, 0, 0);
+    this.headGroup.rotation.set(0, 0, 0);
+  }
+
+  public exitLiftPose() {
+    this.perchaGroup.visible = false;
+    this.restoreStandingRig();
+  }
+
+  /**
+   * Postura realista en remonte:
+   * - 'chair': sentado sobre el banco del telesilla con piernas colgando y esquís/tabla suspendidos.
+   * - 'drag': de pie sobre la nieve sujetando la percha del telesquí entre las piernas.
+   * - 'carpet': postura relajada sobre cinta transportadora o telecuerda.
+   */
+  public updateLiftPose(mode: LiftPoseMode, timeSec: number) {
+    if (mode === 'chair') {
+      this.perchaGroup.visible = false;
+      this.bodyPivot.position.set(0, 0, 0);
+      this.bodyPivot.rotation.set(0, 0, 0);
+
+      // Cadera apoyada directamente sobre el asiento del telesilla
+      this.hipsGroup.position.set(0, 0.11, -0.06);
+      this.hipsGroup.rotation.set(0, 0, 0);
+
+      // Torso ligeramente reclinado contra el respaldo y cabeza mirando el paisaje
+      this.torsoGroup.rotation.set(-0.08, 0, 0);
+      this.headGroup.rotation.set(0.06, Math.sin(timeSec * 0.45) * 0.14, 0);
+
+      const legSwing = Math.sin(timeSec * 1.6) * 0.04;
+      if (this.riderMode === 'snowboard') {
+        this.leftShin.position.set(-0.12, -0.28, 0.40);
+        this.rightShin.position.set(0.12, -0.28, 0.40);
+        this.leftShin.rotation.set(-0.10, 0, 0);
+        this.rightShin.rotation.set(-0.10, 0, 0);
+        this.leftThigh.rotation.set(-Math.PI / 2 + 0.10, 0, 0);
+        this.rightThigh.rotation.set(-Math.PI / 2 + 0.10, 0, 0);
+
+        this.snowboardGroup.position.set(0, -0.46, 0.42);
+        this.snowboardGroup.rotation.set(0.14 + legSwing, Math.PI / 2, 0.06);
+      } else {
+        this.leftShin.position.set(-0.17, -0.28, 0.40);
+        this.rightShin.position.set(0.17, -0.28, 0.40);
+        this.leftShin.rotation.set(-0.10 + legSwing, 0, 0);
+        this.rightShin.rotation.set(-0.10 - legSwing, 0, 0);
+        this.leftThigh.rotation.set(-Math.PI / 2 + 0.10 - legSwing, 0, 0);
+        this.rightThigh.rotation.set(-Math.PI / 2 + 0.10 + legSwing, 0, 0);
+
+        this.skiGroupNodes.forEach((ski, idx) => {
+          const swing = idx === 0 ? legSwing : -legSwing;
+          ski.position.set(idx === 0 ? -0.17 : 0.17, -0.46, 0.42);
+          ski.rotation.set(0.14 + swing, 0, 0);
+        });
+      }
+
+      // Brazos apoyados delante con bastones recogidos sobre el regazo
+      this.leftArm.rotation.set(-0.22, 0, -0.06);
+      this.rightArm.rotation.set(-0.22, 0, 0.06);
+      this.leftPoleGroup.rotation.set(0.32, 0, 0.08);
+      this.rightPoleGroup.rotation.set(0.32, 0, -0.08);
+      return;
+    }
+
+    this.restoreStandingRig();
+    if (mode === 'drag') {
+      this.perchaGroup.visible = true;
+      const sbYaw = this.riderMode === 'snowboard' ? (this.stance === 'regular' ? 0.72 : -0.72) : 0;
+      this.hipsGroup.position.set(0, 0.84, -0.04);
+      this.hipsGroup.rotation.set(0, sbYaw, 0);
+      this.leftShin.rotation.x = 0.22;
+      this.rightShin.rotation.x = 0.22;
+      this.leftThigh.rotation.x = -0.34;
+      this.rightThigh.rotation.x = -0.34;
+      this.torsoGroup.rotation.set(0.08, -sbYaw * 0.4, 0);
+      this.headGroup.rotation.set(-0.03, Math.sin(timeSec * 0.6) * 0.06, 0);
+
+      // Mano derecha sujetando la pértiga de la percha y mano izquierda con bastones
+      this.rightArm.rotation.set(-0.52, 0, 0.14);
+      this.leftArm.rotation.set(0.16, 0, -0.18);
+    } else {
+      this.perchaGroup.visible = false;
+      this.hipsGroup.position.set(0, 0.84, -0.04);
+      this.leftShin.rotation.x = 0.18;
+      this.rightShin.rotation.x = 0.18;
+      this.leftThigh.rotation.x = -0.26;
+      this.rightThigh.rotation.x = -0.26;
+      this.torsoGroup.rotation.set(0.06, 0, 0);
+      this.leftArm.rotation.set(0.12, 0, -0.14);
+      this.rightArm.rotation.set(0.12, 0, 0.14);
+    }
   }
 
   public setRiderMode(mode: RiderMode, stance: SnowboardStance = 'regular') {

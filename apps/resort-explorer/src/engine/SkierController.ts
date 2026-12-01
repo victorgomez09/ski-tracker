@@ -22,8 +22,10 @@ export interface SkierTelemetry {
   cameraMode: SkierCameraMode;
   riderMode: RiderMode;
   skidIntensity: number;
+  steerInput: number;
   nearbyLiftName: string | null;
   ridingLiftName: string | null;
+  isDragLift?: boolean;
   jumpCompleted: { airTimeSec: number; distanceMeters: number } | null;
   sessionDistanceKm: number;
   sessionDropMeters: number;
@@ -74,7 +76,13 @@ export class SkierController {
 
   private rideableLifts: RideableLift[] = [];
   private nearbyLift: RideableLift | null = null;
-  private ridingLift: { lift: RideableLift; progress: number; durationSec: number; speedMs: number } | null = null;
+  private ridingLift: {
+    lift: RideableLift;
+    progress: number;
+    durationSec: number;
+    speedMs: number;
+    carrierIndex: number;
+  } | null = null;
 
   private cameraMode: SkierCameraMode = 'third_person';
   private riderMode: RiderMode = 'ski';
@@ -130,6 +138,8 @@ export class SkierController {
   }
 
   public setRideableLifts(lifts: RideableLift[]) {
+    this.ridingLift?.lift.endRide?.();
+    this.avatar.exitLiftPose();
     this.rideableLifts = lifts;
     this.nearbyLift = null;
     this.ridingLift = null;
@@ -157,9 +167,16 @@ export class SkierController {
   public boardNearbyLift(): boolean {
     if (this.ridingLift || !this.nearbyLift) return false;
     const dist = this.nearbyLift.startPos.distanceTo(this.nearbyLift.endPos);
-    const speedMs = this.getStandardLiftSpeedMs(this.nearbyLift.liftType);
+    const speedMs = this.nearbyLift.speedMs || this.getStandardLiftSpeedMs(this.nearbyLift.liftType);
     const durationSec = Math.max(8, dist / speedMs);
-    this.ridingLift = { lift: this.nearbyLift, progress: 0, durationSec, speedMs };
+    const carrierIndex = this.nearbyLift.beginRide ? this.nearbyLift.beginRide() : -1;
+    this.ridingLift = {
+      lift: this.nearbyLift,
+      progress: carrierIndex >= 0 ? 0.02 : 0,
+      durationSec,
+      speedMs,
+      carrierIndex,
+    };
     this.velocity.set(0, 0, 0);
     this.input = { left: false, right: false, tuck: false, brake: false };
     return true;
@@ -168,7 +185,9 @@ export class SkierController {
   public skipLiftRide() {
     if (!this.ridingLift) return;
     const { lift } = this.ridingLift;
+    lift.endRide?.();
     this.ridingLift = null;
+    this.avatar.exitLiftPose();
 
     // Aparecer justo en el desembarque superior mirando cuesta abajo hacia la base
     const exitHeading = Math.atan2(lift.startPos.x - lift.endPos.x, lift.startPos.z - lift.endPos.z);
@@ -209,7 +228,9 @@ export class SkierController {
   }
 
   public teleportTo(x: number, z: number, heading = this.heading) {
+    this.ridingLift?.lift.endRide?.();
     this.ridingLift = null;
+    this.avatar.exitLiftPose();
     const y = this.terrain.getElevationAt(x, z) + this.pisteSurfaceOffset;
     this.spawnAt(x, y, z, heading, 0);
   }
@@ -251,6 +272,7 @@ export class SkierController {
   }
 
   private spawnAt(x: number, y: number, z: number, heading: number, initialSpeed: number) {
+    this.avatar.exitLiftPose();
     this.position.set(x, y, z);
     this.heading = heading;
     const forward = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
@@ -308,43 +330,91 @@ export class SkierController {
     const clampedDt = Math.min(dt, 0.05);
     this.animTime += clampedDt;
 
-    // MODO REMONTANDO: el esquiador viaja en el telesilla/remonte hacia la cumbre
+    // MODO REMONTANDO: el esquiador viaja sentado en la silla o sujeto a la percha hacia la cumbre
     if (this.ridingLift) {
-      this.ridingLift.progress += clampedDt / this.ridingLift.durationSec;
-      if (this.ridingLift.progress >= 1) {
+      const { lift, carrierIndex } = this.ridingLift;
+      const carrierPose = carrierIndex >= 0 && lift.getCarrierPose ? lift.getCarrierPose(carrierIndex) : null;
+
+      if (carrierPose) {
+        this.ridingLift.progress = carrierPose.progress;
+      } else {
+        this.ridingLift.progress += clampedDt / this.ridingLift.durationSec;
+      }
+
+      if (this.ridingLift.progress >= 0.98) {
         this.skipLiftRide();
       } else {
-        const pt = this.ridingLift.lift.uphillCurve.getPointAt(this.ridingLift.progress);
-        const tangent = this.ridingLift.lift.uphillCurve.getTangentAt(this.ridingLift.progress);
-        // En remontes de superficie (telesquí, telecuerda, cinta), mantener los esquís al ras de la nieve
-        if (!this.ridingLift.lift.isChair) {
-          pt.y = this.terrain.getElevationAt(pt.x, pt.z) + this.pisteSurfaceOffset;
+        const pt = new THREE.Vector3();
+        if (carrierPose) {
+          if (lift.isChair) {
+            pt.copy(carrierPose.seatPos);
+            this.heading = carrierPose.yaw;
+            this.isGrounded = false;
+            this.avatar.group.position.copy(pt);
+            this.avatar.group.rotation.set(carrierPose.sway, carrierPose.yaw, carrierPose.sway * 0.4, 'YXZ');
+            this.avatar.updateLiftPose('chair', this.animTime);
+          } else {
+            pt.set(
+              carrierPose.cablePos.x,
+              this.terrain.getElevationAt(carrierPose.cablePos.x, carrierPose.cablePos.z) + this.pisteSurfaceOffset,
+              carrierPose.cablePos.z
+            );
+            this.heading = carrierPose.yaw;
+            this.isGrounded = true;
+
+            const eps = 1.2;
+            const gx = (this.terrain.getElevationAt(pt.x + eps, pt.z) - this.terrain.getElevationAt(pt.x - eps, pt.z)) / (2 * eps);
+            const gz = (this.terrain.getElevationAt(pt.x, pt.z + eps) - this.terrain.getElevationAt(pt.x, pt.z - eps)) / (2 * eps);
+            const nrm = new THREE.Vector3(-gx, 1, -gz).normalize();
+            const fwd = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
+            const sFwd = fwd.projectOnPlane(nrm).normalize();
+            const sRight = new THREE.Vector3().crossVectors(nrm, sFwd).normalize();
+            const rotMat = new THREE.Matrix4().makeBasis(sRight, nrm, sFwd);
+            this.avatar.group.position.copy(pt);
+            this.avatar.group.quaternion.setFromRotationMatrix(rotMat);
+            this.avatar.updateLiftPose('drag', this.animTime);
+          }
+        } else {
+          const curvePt = lift.uphillCurve.getPointAt(this.ridingLift.progress);
+          const tangent = lift.uphillCurve.getTangentAt(this.ridingLift.progress);
+          pt.copy(curvePt);
+          pt.y =
+            this.terrain.getElevationAt(pt.x, pt.z) +
+            (lift.liftType === 'magic_carpet' ? 0.35 : this.pisteSurfaceOffset);
+          this.heading = Math.atan2(tangent.x, tangent.z);
+          this.isGrounded = true;
+          this.avatar.group.position.copy(pt);
+          this.avatar.group.rotation.set(0, this.heading, 0);
+          this.avatar.updateLiftPose('carpet', this.animTime);
         }
+
         this.position.copy(pt);
-        this.heading = Math.atan2(tangent.x, tangent.z);
-
-        this.avatar.group.position.copy(pt);
-        this.avatar.group.rotation.set(0, this.heading, 0);
-        this.avatar.updatePose({
-          roll: 0,
-          crouch: this.ridingLift.lift.isChair ? 0.28 : 0.05,
-          skidAngle: 0,
-          steerInput: 0,
-          speedMs: this.ridingLift.speedMs,
-          isGrounded: true,
-          landingImpact: 0,
-          isPushing: false,
-          timeSec: this.animTime,
-        });
-
         this.particles.update(clampedDt);
         this.audio.update(4, 0, false);
 
         const forward = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
-        const desiredCam = pt.clone().addScaledVector(forward, -12).add(new THREE.Vector3(0, 4.5, 0));
-        const desiredLook = pt.clone().addScaledVector(forward, 10);
-        this.cameraPos.lerp(desiredCam, 1 - Math.exp(-6 * clampedDt));
-        this.cameraLookAt.lerp(desiredLook, 1 - Math.exp(-8 * clampedDt));
+        const rightVec = new THREE.Vector3(forward.z, 0, -forward.x);
+        let desiredCam: THREE.Vector3;
+        let desiredLook: THREE.Vector3;
+
+        if (this.cameraMode === 'first_person') {
+          const eyeY = lift.isChair ? 0.72 : 1.62;
+          desiredCam = pt.clone().add(new THREE.Vector3(0, eyeY, 0)).addScaledVector(forward, 0.2);
+          desiredLook = desiredCam.clone().addScaledVector(forward, 14).add(new THREE.Vector3(0, -1.8, 0));
+          this.cameraPos.copy(desiredCam);
+          this.cameraLookAt.lerp(desiredLook, 1 - Math.exp(-12 * clampedDt));
+        } else if (this.cameraMode === 'cinematic') {
+          desiredCam = pt.clone().addScaledVector(forward, -6.5).addScaledVector(rightVec, 3.8).add(new THREE.Vector3(0, 1.8, 0));
+          desiredLook = pt.clone().add(new THREE.Vector3(0, lift.isChair ? 0.3 : 1.0, 0));
+          this.cameraPos.lerp(desiredCam, 1 - Math.exp(-6 * clampedDt));
+          this.cameraLookAt.lerp(desiredLook, 1 - Math.exp(-8 * clampedDt));
+        } else {
+          desiredCam = pt.clone().addScaledVector(forward, -8.5).addScaledVector(rightVec, 1.8).add(new THREE.Vector3(0, 2.8, 0));
+          desiredLook = pt.clone().addScaledVector(forward, 5).add(new THREE.Vector3(0, lift.isChair ? 0.2 : 1.0, 0));
+          this.cameraPos.lerp(desiredCam, 1 - Math.exp(-6 * clampedDt));
+          this.cameraLookAt.lerp(desiredLook, 1 - Math.exp(-8 * clampedDt));
+        }
+
         camera.position.copy(this.cameraPos);
         camera.lookAt(this.cameraLookAt);
 
@@ -364,8 +434,10 @@ export class SkierController {
           cameraMode: this.cameraMode,
           riderMode: this.riderMode,
           skidIntensity: 0,
+          steerInput: 0,
           nearbyLiftName: null,
-          ridingLiftName: `${this.ridingLift.lift.name} (${Math.round(this.ridingLift.progress * 100)}%)`,
+          ridingLiftName: `${lift.name} (${Math.round(this.ridingLift.progress * 100)}%)`,
+          isDragLift: lift.isDrag,
           jumpCompleted: null,
           sessionDistanceKm: Number((this.sessionDistanceMeters / 1000).toFixed(2)),
           sessionDropMeters: Math.round(this.sessionDropMeters),
@@ -664,6 +736,7 @@ export class SkierController {
       cameraMode: this.cameraMode,
       riderMode: this.riderMode,
       skidIntensity: carveIntensity,
+      steerInput,
       nearbyLiftName: this.nearbyLift ? this.nearbyLift.name : null,
       ridingLiftName: null,
       jumpCompleted,

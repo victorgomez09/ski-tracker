@@ -1,178 +1,183 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ProceduralTerrain } from './ProceduralTerrain.js';
 import { GeoProjection } from './GeoProjection.js';
 import { OSMResortPOI } from './ResortDataService.js';
+import { bakeColoredGeometry } from './AlpineSnowMaterial.js';
+
+export interface BaseClusterAnchor {
+  x: number;
+  z: number;
+}
 
 /**
- * Generador procedural 3D de Puntos de Interés (POIs):
- * - Cafeterías, restaurantes y refugios: cabañas alpinas de madera y tejado a dos aguas.
- * - Primeros auxilios: puesto sanitario blanco con cruz roja.
- * - Alquiler, taquillas y escuelas: quioscos de servicio alpino.
- * - Miradores y aparcamientos: plataformas y señales con etiqueta flotante legible.
+ * Generador procedural 3D de edificios, base y Puntos de Interés (POIs)
+ * con geometría combinada y colores de vértice (1 solo draw call):
+ * - Chalets de cafetería, restaurante, alquiler, taquillas e info: muros piedra/madera + tejado de pizarra nevado.
+ * - Si la estación no trae POIs explícitos, genera el complejo de Base (3 chalets + aparcamiento) del código original.
  */
 export class ProceduralPOIs {
   public group: THREE.Group = new THREE.Group();
 
-  constructor(terrain: ProceduralTerrain, projection: GeoProjection, pois: OSMResortPOI[] = []) {
-    this.buildPOIs(terrain, projection, pois);
+  constructor(
+    terrain: ProceduralTerrain,
+    projection: GeoProjection,
+    pois: OSMResortPOI[] = [],
+    baseAnchor?: BaseClusterAnchor
+  ) {
+    this.buildPOIs(terrain, projection, pois, baseAnchor);
   }
 
-  public rebuild(terrain: ProceduralTerrain, projection: GeoProjection, pois: OSMResortPOI[] = []) {
+  public rebuild(
+    terrain: ProceduralTerrain,
+    projection: GeoProjection,
+    pois: OSMResortPOI[] = [],
+    baseAnchor?: BaseClusterAnchor
+  ) {
     while (this.group.children.length > 0) {
       const child = this.group.children[0];
       this.group.remove(child);
+      child.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        if (m.material) {
+          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
+          else m.material.dispose();
+        }
+      });
     }
-    this.buildPOIs(terrain, projection, pois);
+    this.buildPOIs(terrain, projection, pois, baseAnchor);
   }
 
-  private buildPOIs(terrain: ProceduralTerrain, projection: GeoProjection, pois: OSMResortPOI[]) {
-    // Limitar a 45 POIs relevantes para mantener fluidez y evitar ruido visual
+  private buildPOIs(
+    terrain: ProceduralTerrain,
+    projection: GeoProjection,
+    pois: OSMResortPOI[],
+    baseAnchor?: BaseClusterAnchor
+  ) {
+    const parts: THREE.BufferGeometry[] = [];
     const list = pois.slice(0, 45);
-    list.forEach((poi) => {
+
+    if (list.length === 0 && baseAnchor) {
+      this.appendBaseCluster(terrain, baseAnchor.x, baseAnchor.z, parts);
+    }
+
+    list.forEach((poi, idx) => {
       const [x, z] = projection.project(poi.longitude, poi.latitude);
       const y = terrain.getElevationAt(x, z);
+      const rot = ((idx % 5) - 2) * 0.08;
 
-      const node = new THREE.Group();
-      node.position.set(x, y, z);
+      if (poi.category === 'parking') {
+        const park = new THREE.BoxGeometry(46, 0.4, 24);
+        park.rotateY(rot);
+        park.translate(x, y + 0.1, z);
+        parts.push(bakeColoredGeometry(park, 0x626b7a, 0x7b8596, y, y + 0.4));
+        park.dispose();
+        return;
+      }
 
-      const { icon, labelColor } = this.getCategoryStyle(poi.category);
-      this.buildStructureForCategory(node, poi.category);
+      if (poi.category === 'viewpoint') {
+        const deck = new THREE.CylinderGeometry(3.4, 3.8, 0.8, 8);
+        deck.translate(x, y + 0.2, z);
+        parts.push(bakeColoredGeometry(deck, 0x6b584b, 0xdce2ee, y - 0.2, y + 0.6));
+        deck.dispose();
+        return;
+      }
 
-      // Etiqueta flotante con icono y nombre del POI
-      const sprite = this.createLabelSprite(`${icon} ${poi.name}`, labelColor);
-      sprite.position.set(0, 7.5, 0);
-      node.add(sprite);
+      if (poi.category === 'first_aid') {
+        const w = 10;
+        const h = 4.6;
+        const d = 8;
+        const wall = new THREE.BoxGeometry(w, h, d);
+        wall.rotateY(rot);
+        wall.translate(x, y + h * 0.5 - 0.5, z);
+        parts.push(bakeColoredGeometry(wall, 0xd8e0ec, 0xf8fafc, y, y + h));
+        wall.dispose();
 
-      this.group.add(node);
+        const roof = new THREE.ConeGeometry(w * 0.76, 3.2, 4);
+        roof.rotateY(Math.PI * 0.25 + rot);
+        roof.scale(1, 1, d / w);
+        roof.translate(x, y + h + 1.1, z);
+        parts.push(bakeColoredGeometry(roof, 0xd93829, 0xf2f5fc, y + h, y + h + 2.7));
+        roof.dispose();
+        return;
+      }
+
+      const isLarge = poi.category === 'restaurant' || poi.category === 'cafe' || poi.category === 'hotel';
+      const w = isLarge ? 26 : 16;
+      const h = isLarge ? 6.5 : 4.8;
+      const d = isLarge ? 13 : 10;
+
+      const wall = new THREE.BoxGeometry(w, h, d);
+      wall.rotateY(rot);
+      wall.translate(x, y + h * 0.5 - 0.5, z);
+      parts.push(bakeColoredGeometry(wall, 0x6b584b, 0x9c8675, y, y + h));
+      wall.dispose();
+
+      const maxDim = Math.max(w, d);
+      const roof = new THREE.ConeGeometry(maxDim * 0.76, isLarge ? 4.2 : 3.2, 4);
+      roof.rotateY(Math.PI * 0.25 + rot);
+      roof.scale(w / maxDim, 1, d / maxDim);
+      roof.translate(x, y + h + (isLarge ? 1.6 : 1.1), z);
+      parts.push(bakeColoredGeometry(roof, 0x3b424d, 0xf2f5fc, y + h, y + h + (isLarge ? 3.5 : 2.6)));
+      roof.dispose();
     });
+
+    if (parts.length === 0) return;
+
+    const merged = mergeGeometries(parts, false);
+    parts.forEach((g) => g.dispose());
+
+    const mesh = new THREE.Mesh(
+      merged,
+      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05 })
+    );
+    mesh.castShadow = true;
+    mesh.receiveShadow = true;
+    this.group.add(mesh);
   }
 
-  private getCategoryStyle(category: string): { icon: string; labelColor: string } {
-    switch (category) {
-      case 'restaurant':
-      case 'cafe':
-        return { icon: '☕', labelColor: '#d97706' };
-      case 'hotel':
-        return { icon: '🏔️', labelColor: '#0284c7' };
-      case 'first_aid':
-        return { icon: '➕', labelColor: '#dc2626' };
-      case 'rental':
-      case 'ski_school':
-        return { icon: '🎿', labelColor: '#2563eb' };
-      case 'viewpoint':
-        return { icon: '🔭', labelColor: '#059669' };
-      case 'parking':
-        return { icon: '🅿️', labelColor: '#475569' };
-      default:
-        return { icon: 'ℹ️', labelColor: '#0284c7' };
+  private appendBaseCluster(
+    terrain: ProceduralTerrain,
+    bx: number,
+    bz: number,
+    parts: THREE.BufferGeometry[]
+  ) {
+    const chalets = [
+      { ox: 22, oz: -28, w: 34, h: 7.5, d: 15, rot: 0.08 },
+      { ox: -26, oz: -22, w: 22, h: 6.2, d: 13, rot: -0.05 },
+      { ox: 58, oz: -42, w: 20, h: 5.5, d: 12, rot: 0.12 },
+    ];
+
+    chalets.forEach((c) => {
+      const cx = bx + c.ox;
+      const cz = bz + c.oz;
+      if (terrain.samplePisteMaskAt(cx, cz) > 0.35) return;
+      const y = terrain.getElevationAt(cx, cz);
+
+      const wall = new THREE.BoxGeometry(c.w, c.h, c.d);
+      wall.rotateY(c.rot);
+      wall.translate(cx, y + c.h * 0.5 - 0.5, cz);
+      parts.push(bakeColoredGeometry(wall, 0x6b584b, 0x9c8675, y, y + c.h));
+      wall.dispose();
+
+      const maxDim = Math.max(c.w, c.d);
+      const roof = new THREE.ConeGeometry(maxDim * 0.76, 4.6, 4);
+      roof.rotateY(Math.PI * 0.25 + c.rot);
+      roof.scale(c.w / maxDim, 1, c.d / maxDim);
+      roof.translate(cx, y + c.h + 1.8, cz);
+      parts.push(bakeColoredGeometry(roof, 0x3b424d, 0xf2f5fc, y + c.h, y + c.h + 3.8));
+      roof.dispose();
+    });
+
+    const parkX = bx;
+    const parkZ = bz - 72;
+    if (terrain.samplePisteMaskAt(parkX, parkZ) < 0.25) {
+      const parkY = terrain.getElevationAt(parkX, parkZ);
+      const park = new THREE.BoxGeometry(110, 0.4, 46);
+      park.translate(parkX, parkY + 0.1, parkZ);
+      parts.push(bakeColoredGeometry(park, 0x626b7a, 0x7b8596, parkY, parkY + 0.4));
+      park.dispose();
     }
-  }
-
-  private buildStructureForCategory(group: THREE.Group, category: string) {
-    const baseMat = new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.9 });
-
-    if (category === 'restaurant' || category === 'cafe' || category === 'hotel') {
-      // Cabaña / Refugio alpino de madera y tejado oscuro con cimentación enterrada
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(9.0, 2.5, 7.0), baseMat);
-      plinth.position.y = -0.8;
-      group.add(plinth);
-
-      const woodMat = new THREE.MeshStandardMaterial({ color: 0x5c3a21, roughness: 0.8 });
-      const body = new THREE.Mesh(new THREE.BoxGeometry(8.2, 3.6, 6.2), woodMat);
-      body.position.y = 2.2;
-      group.add(body);
-
-      const roofMat = new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.55 });
-      const roof = new THREE.Mesh(new THREE.BoxGeometry(9.0, 0.45, 7.0), roofMat);
-      roof.position.y = 4.2;
-      group.add(roof);
-
-      const windowMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
-      const win = new THREE.Mesh(new THREE.BoxGeometry(5.5, 1.4, 6.3), windowMat);
-      win.position.y = 2.2;
-      group.add(win);
-      return;
-    }
-
-    if (category === 'first_aid') {
-      const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.5, 2.0, 5.0), baseMat);
-      plinth.position.y = -0.7;
-      group.add(plinth);
-
-      const whiteMat = new THREE.MeshStandardMaterial({ color: 0xf8fafc, roughness: 0.4 });
-      const cabin = new THREE.Mesh(new THREE.BoxGeometry(4.8, 2.8, 4.2), whiteMat);
-      cabin.position.y = 1.6;
-      group.add(cabin);
-
-      const redMat = new THREE.MeshBasicMaterial({ color: 0xdc2626 });
-      const crossH = new THREE.Mesh(new THREE.BoxGeometry(1.4, 0.4, 4.3), redMat);
-      crossH.position.y = 1.8;
-      const crossV = new THREE.Mesh(new THREE.BoxGeometry(0.4, 1.4, 4.3), redMat);
-      crossV.position.y = 1.8;
-      group.add(crossH, crossV);
-      return;
-    }
-
-    if (category === 'parking') {
-      const post = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.12, 0.12, 3.5, 8),
-        new THREE.MeshStandardMaterial({ color: 0x64748b, metalness: 0.7 })
-      );
-      post.position.y = 1.75;
-      group.add(post);
-      return;
-    }
-
-    if (category === 'viewpoint') {
-      const woodMat = new THREE.MeshStandardMaterial({ color: 0x785438, roughness: 0.85 });
-      const deck = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.4, 0.5, 12), woodMat);
-      deck.position.y = 0.25;
-      group.add(deck);
-      return;
-    }
-
-    // Quiosco de servicio estándar (alquiler, taquillas, escuela, aseos)
-    const plinth = new THREE.Mesh(new THREE.BoxGeometry(5.0, 2.0, 4.5), baseMat);
-    plinth.position.y = -0.7;
-    group.add(plinth);
-
-    const kioskMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.7 });
-    const kiosk = new THREE.Mesh(new THREE.BoxGeometry(4.2, 2.6, 3.6), kioskMat);
-    kiosk.position.y = 1.5;
-    group.add(kiosk);
-
-    const roofMat = new THREE.MeshStandardMaterial({ color: 0x0f172a, roughness: 0.5 });
-    const roof = new THREE.Mesh(new THREE.BoxGeometry(4.7, 0.28, 4.1), roofMat);
-    roof.position.y = 2.94;
-    group.add(roof);
-  }
-
-  private createLabelSprite(text: string, accentHex: string): THREE.Sprite {
-    const canvas = document.createElement('canvas');
-    canvas.width = 512;
-    canvas.height = 96;
-    const ctx = canvas.getContext('2d')!;
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
-    ctx.beginPath();
-    ctx.roundRect(8, 12, 496, 72, 18);
-    ctx.fill();
-
-    ctx.strokeStyle = accentHex;
-    ctx.lineWidth = 4;
-    ctx.stroke();
-
-    ctx.font = 'bold 30px -apple-system, BlinkMacSystemFont, sans-serif';
-    ctx.fillStyle = '#f8fafc';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    const trimmed = text.length > 26 ? `${text.slice(0, 25)}…` : text;
-    ctx.fillText(trimmed, 256, 48);
-
-    const texture = new THREE.CanvasTexture(canvas);
-    const mat = new THREE.SpriteMaterial({ map: texture, transparent: true, depthTest: true });
-    const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(16, 3, 1);
-    return sprite;
   }
 }

@@ -1,162 +1,220 @@
 import * as THREE from 'three';
+import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ProceduralTerrain } from './ProceduralTerrain.js';
+import { AlpineNoise, bakeColoredGeometry, createPRNG } from './AlpineSnowMaterial.js';
 
 /**
- * Vegetación alpina multicapa con nieve en las copas y rocas graníticas (Fase 10.12):
- * - Pinos silvestres de 3 niveles con colores de vértice (verde pino + nieve superior) en 1 draw call.
- * - Rocas graníticas alpinas dispersas en cotas altas mediante InstancedMesh.
+ * Vegetación alpina procedural estilo Sierra de Guadarrama (0 KB de assets):
+ * - Pinos silvestres de 3 niveles con nieve acumulada y variación HSL por instancia.
+ * - Piornos subalpinos nevados en la banda superior a la cota del bosque.
+ * - Rocas graníticas nevadas dispersas en cotas altas.
+ * - Evita automáticamente pistas pisadas y pendientes extremas mediante la máscara y normales del terreno.
  */
 export class ProceduralVegetation {
   public group: THREE.Group = new THREE.Group();
   public instancedMesh: THREE.InstancedMesh;
+  public piornosMesh: THREE.InstancedMesh;
   public rocksMesh: THREE.InstancedMesh;
 
+  private readonly vegMaterial: THREE.MeshStandardMaterial;
   private readonly maxTrees: number;
+  private readonly maxPiornos = 650;
   private readonly maxRocks: number;
+  private readonly noise = new AlpineNoise(28080);
 
   constructor(terrain: ProceduralTerrain, count = 2600, rockCount = 550) {
     this.maxTrees = count;
     this.maxRocks = rockCount;
-    const pineGeometry = this.createSnowyPineGeometry();
-    const pineMaterial = new THREE.MeshStandardMaterial({
+
+    this.vegMaterial = new THREE.MeshStandardMaterial({
       vertexColors: true,
-      roughness: 0.82,
-      metalness: 0.04,
+      roughness: 0.90,
+      metalness: 0.0,
+      flatShading: true,
     });
 
-    this.instancedMesh = new THREE.InstancedMesh(pineGeometry, pineMaterial, count);
+    const pineGeometry = this.createSnowyPineGeometry();
+    this.instancedMesh = new THREE.InstancedMesh(pineGeometry, this.vegMaterial, count);
     this.instancedMesh.castShadow = true;
     this.instancedMesh.receiveShadow = true;
 
-    const rockGeom = new THREE.DodecahedronGeometry(1.5, 0);
-    const rockMat = new THREE.MeshStandardMaterial({
-      color: 0x646e78,
-      roughness: 0.9,
-      metalness: 0.08,
-    });
-    this.rocksMesh = new THREE.InstancedMesh(rockGeom, rockMat, rockCount);
+    const piornoGeom = bakeColoredGeometry(
+      new THREE.IcosahedronGeometry(1.1, 1).scale(1.25, 0.62, 1.15).translate(0, 0.38, 0),
+      0x444f59,
+      0xe5ebf7,
+      0.05,
+      0.95
+    );
+    this.piornosMesh = new THREE.InstancedMesh(piornoGeom, this.vegMaterial, this.maxPiornos);
+    this.piornosMesh.receiveShadow = true;
+
+    const rockGeom = bakeColoredGeometry(
+      new THREE.DodecahedronGeometry(1.4, 1),
+      0x454d58,
+      0xd8e0ec,
+      -0.6,
+      1.2
+    );
+    this.rocksMesh = new THREE.InstancedMesh(rockGeom, this.vegMaterial, rockCount);
     this.rocksMesh.castShadow = true;
     this.rocksMesh.receiveShadow = true;
 
-    this.group.add(this.instancedMesh, this.rocksMesh);
-    this.populateTrees(terrain, count);
-    this.populateRocks(terrain, rockCount);
+    this.group.add(this.instancedMesh, this.piornosMesh, this.rocksMesh);
+    this.populateAll(terrain);
   }
 
   public rebuild(terrain: ProceduralTerrain) {
-    this.populateTrees(terrain, this.maxTrees);
-    this.populateRocks(terrain, this.maxRocks);
+    this.populateAll(terrain);
+  }
+
+  public setWireframe(enabled: boolean) {
+    this.vegMaterial.wireframe = enabled;
   }
 
   /**
    * Ajusta al instante el número de árboles y rocas renderizados según el perfil gráfico.
    */
   public setLODCounts(treeCount: number, rockCount: number) {
-    this.instancedMesh.count = Math.max(0, Math.min(this.maxTrees, treeCount));
-    this.rocksMesh.count = Math.max(0, Math.min(this.maxRocks, rockCount));
+    const safeTrees = Math.max(0, Math.min(this.maxTrees, treeCount));
+    const safeRocks = Math.max(0, Math.min(this.maxRocks, rockCount));
+    this.instancedMesh.count = safeTrees;
+    this.piornosMesh.count = Math.min(this.maxPiornos, Math.round((safeTrees / Math.max(1, this.maxTrees)) * this.maxPiornos));
+    this.rocksMesh.count = safeRocks;
   }
 
   private createSnowyPineGeometry(): THREE.BufferGeometry {
-    const tiers = [
-      { radius: 1.7, height: 2.2, y: 1.4, color: new THREE.Color(0x1b4325) },
-      { radius: 1.35, height: 2.0, y: 2.7, color: new THREE.Color(0x22542e) },
-      { radius: 0.95, height: 1.8, y: 3.9, color: new THREE.Color(0x2a6037) },
-      { radius: 0.72, height: 1.3, y: 4.35, color: new THREE.Color(0xf1f5f9) }, // Copa nevada
-    ];
+    const parts: THREE.BufferGeometry[] = [];
 
-    const positions: number[] = [];
-    const normals: number[] = [];
-    const colors: number[] = [];
+    const trunk = new THREE.CylinderGeometry(0.18, 0.32, 1.8, 5);
+    trunk.translate(0, 0.85, 0);
+    parts.push(bakeColoredGeometry(trunk, 0x453830, 0x5c4b40, 0, 1.7));
 
-    tiers.forEach((t) => {
-      const cone = new THREE.ConeGeometry(t.radius, t.height, 6).toNonIndexed();
-      cone.translate(0, t.y, 0);
-      const posAttr = cone.attributes.position;
-      const normAttr = cone.attributes.normal;
+    const c1 = new THREE.ConeGeometry(1.9, 2.8, 6);
+    c1.translate(0, 2.6, 0);
+    parts.push(bakeColoredGeometry(c1, 0x33443c, 0xd8e2f0, 1.2, 3.9));
 
-      for (let i = 0; i < posAttr.count; i++) {
-        positions.push(posAttr.getX(i), posAttr.getY(i), posAttr.getZ(i));
-        normals.push(normAttr.getX(i), normAttr.getY(i), normAttr.getZ(i));
-        colors.push(t.color.r, t.color.g, t.color.b);
-      }
-      cone.dispose();
-    });
+    const c2 = new THREE.ConeGeometry(1.4, 2.4, 6);
+    c2.rotateY(0.5);
+    c2.translate(0, 4.1, 0);
+    parts.push(bakeColoredGeometry(c2, 0x3f5249, 0xeef2fb, 3.0, 5.2));
 
-    const merged = new THREE.BufferGeometry();
-    merged.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
-    merged.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
-    merged.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+    const c3 = new THREE.ConeGeometry(0.85, 1.8, 6);
+    c3.rotateY(1.1);
+    c3.translate(0, 5.3, 0);
+    parts.push(bakeColoredGeometry(c3, 0x76879c, 0xf8fafe, 4.4, 6.2));
+
+    const merged = mergeGeometries(parts, false);
+    parts.forEach((g) => g.dispose());
     return merged;
   }
 
-  private populateTrees(terrain: ProceduralTerrain, count: number) {
+  private populateAll(terrain: ProceduralTerrain) {
+    const rand = createPRNG(407945);
     const dummy = new THREE.Object3D();
-    let placed = 0;
+    const tmpColor = new THREE.Color();
+    const nTmp = new THREE.Vector3();
 
-    const spreadX = terrain.width * 0.72;
-    const spreadZ = terrain.depth * 0.72;
-    const treeLineMaxY = 14 + terrain.verticalDropMeters * 0.45;
+    const spreadX = terrain.width * 0.86;
+    const spreadZ = terrain.depth * 0.86;
+    const treeLineMaxY = 14 + terrain.verticalDropMeters * 0.48;
+    const piornoMaxY = treeLineMaxY + Math.max(45, terrain.verticalDropMeters * 0.24);
+    const minRockY = 14 + terrain.verticalDropMeters * 0.42;
 
-    for (let i = 0; i < count * 5 && placed < count; i++) {
-      const x = (Math.random() - 0.5) * spreadX;
-      const z = (Math.random() - 0.5) * spreadZ;
+    let treesPlaced = 0;
+    let piornosPlaced = 0;
+    let attempts = 0;
+    const maxAttempts = this.maxTrees * 18;
+
+    while ((treesPlaced < this.maxTrees || piornosPlaced < this.maxPiornos) && attempts < maxAttempts) {
+      attempts++;
+      const x = (rand() - 0.5) * spreadX;
+      const z = (rand() - 0.5) * spreadZ;
+
+      // Nunca invadir pistas pisadas ni bordes inmediatos
+      if (terrain.samplePisteMaskAt(x, z) > 0.05) continue;
+
+      terrain.getNormalAt(x, z, nTmp);
+      if (nTmp.y < 0.72) continue;
+
       const y = terrain.getElevationAt(x, z);
+      const localTreeLine = treeLineMaxY + this.noise.fbm(x * 0.006, z * 0.006, 2) * 18.0;
 
-      if (y >= 10 && y <= treeLineMaxY) {
-        dummy.position.set(x, y, z);
-        const scale = 0.75 + Math.random() * 0.75;
-        dummy.scale.set(scale, scale * (0.9 + Math.random() * 0.35), scale);
-        dummy.rotation.y = Math.random() * Math.PI * 2;
+      if (y >= 10 && y < localTreeLine && treesPlaced < this.maxTrees) {
+        const cluster = this.noise.fbm(x * 0.011 + 1.5, z * 0.011 - 2.1, 3);
+        if (cluster > -0.18 || rand() < 0.3) {
+          const s = 0.85 + rand() * 1.15;
+          dummy.position.set(x, y - 0.4, z);
+          dummy.rotation.set((rand() - 0.5) * 0.06, rand() * Math.PI * 2, (rand() - 0.5) * 0.06);
+          dummy.scale.set(s, s * (0.9 + rand() * 0.35), s);
+          dummy.updateMatrix();
+          this.instancedMesh.setMatrixAt(treesPlaced, dummy.matrix);
+
+          tmpColor
+            .setRGB(1, 1, 1)
+            .offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.14);
+          this.instancedMesh.setColorAt(treesPlaced, tmpColor);
+          treesPlaced++;
+        }
+      } else if (y >= localTreeLine && y < piornoMaxY && piornosPlaced < this.maxPiornos && rand() < 0.25) {
+        const s = 0.7 + rand() * 1.1;
+        dummy.position.set(x, y - 0.2, z);
+        dummy.rotation.set(0, rand() * Math.PI * 2, 0);
+        dummy.scale.set(s, s * 0.85, s);
         dummy.updateMatrix();
-
-        this.instancedMesh.setMatrixAt(placed, dummy.matrix);
-        placed++;
+        this.piornosMesh.setMatrixAt(piornosPlaced, dummy.matrix);
+        tmpColor.setRGB(1, 1, 1);
+        this.piornosMesh.setColorAt(piornosPlaced, tmpColor);
+        piornosPlaced++;
       }
     }
 
-    for (let j = placed; j < count; j++) {
+    for (let j = treesPlaced; j < this.maxTrees; j++) {
       dummy.position.set(0, -500, 0);
       dummy.scale.set(0.01, 0.01, 0.01);
       dummy.updateMatrix();
       this.instancedMesh.setMatrixAt(j, dummy.matrix);
     }
-
     this.instancedMesh.instanceMatrix.needsUpdate = true;
-  }
+    if (this.instancedMesh.instanceColor) this.instancedMesh.instanceColor.needsUpdate = true;
 
-  private populateRocks(terrain: ProceduralTerrain, count: number) {
-    const dummy = new THREE.Object3D();
-    let placed = 0;
-    const spreadX = terrain.width * 0.68;
-    const spreadZ = terrain.depth * 0.68;
-    const minRockY = 14 + terrain.verticalDropMeters * 0.42;
+    for (let j = piornosPlaced; j < this.maxPiornos; j++) {
+      dummy.position.set(0, -500, 0);
+      dummy.scale.set(0.01, 0.01, 0.01);
+      dummy.updateMatrix();
+      this.piornosMesh.setMatrixAt(j, dummy.matrix);
+    }
+    this.piornosMesh.instanceMatrix.needsUpdate = true;
+    if (this.piornosMesh.instanceColor) this.piornosMesh.instanceColor.needsUpdate = true;
 
-    for (let i = 0; i < count * 5 && placed < count; i++) {
-      const x = (Math.random() - 0.5) * spreadX;
-      const z = (Math.random() - 0.5) * spreadZ;
+    // Rocas graníticas nevadas en cotas altas fuera de pista
+    let rocksPlaced = 0;
+    const rockSpreadX = terrain.width * 0.72;
+    const rockSpreadZ = terrain.depth * 0.72;
+    for (let i = 0; i < this.maxRocks * 10 && rocksPlaced < this.maxRocks; i++) {
+      const x = (rand() - 0.5) * rockSpreadX;
+      const z = (rand() - 0.5) * rockSpreadZ;
+      if (terrain.samplePisteMaskAt(x, z) > 0.05) continue;
+
       const y = terrain.getElevationAt(x, z);
-
       if (y >= minRockY) {
-        dummy.position.set(x, y - 0.4, z);
-        dummy.scale.set(
-          0.7 + Math.random() * 1.4,
-          0.5 + Math.random() * 0.9,
-          0.7 + Math.random() * 1.4
-        );
-        dummy.rotation.set(Math.random() * 0.5, Math.random() * Math.PI * 2, Math.random() * 0.5);
+        dummy.position.set(x, y - 0.45, z);
+        dummy.scale.set(0.7 + rand() * 1.4, 0.5 + rand() * 0.9, 0.7 + rand() * 1.4);
+        dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
         dummy.updateMatrix();
-        this.rocksMesh.setMatrixAt(placed, dummy.matrix);
-        placed++;
+        this.rocksMesh.setMatrixAt(rocksPlaced, dummy.matrix);
+        tmpColor.setRGB(1, 1, 1);
+        this.rocksMesh.setColorAt(rocksPlaced, tmpColor);
+        rocksPlaced++;
       }
     }
 
-    for (let j = placed; j < count; j++) {
+    for (let j = rocksPlaced; j < this.maxRocks; j++) {
       dummy.position.set(0, -500, 0);
       dummy.scale.set(0.01, 0.01, 0.01);
       dummy.updateMatrix();
       this.rocksMesh.setMatrixAt(j, dummy.matrix);
     }
-
     this.rocksMesh.instanceMatrix.needsUpdate = true;
+    if (this.rocksMesh.instanceColor) this.rocksMesh.instanceColor.needsUpdate = true;
   }
 }

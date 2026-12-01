@@ -1093,6 +1093,7 @@
             <button class="btn-respawn" id="btn-open-map" style="margin-left: 4px;">🗺️ Estaciones</button>
             <button class="btn-respawn" id="btn-friends-mp"><span id="mp-status-badge">👥 Amigos</span></button>
             <button class="btn-respawn" id="btn-open-gfx">⚙️ Gráficos</button>
+            <button class="btn-respawn" id="btn-toggle-shader" aria-expanded="false">🎨 Shader</button>
             <button class="btn-respawn" id="btn-pause-game" title="Pausar juego (P / Esc)">⏸️ Pausa</button>
           </div>
           <div class="hud-weather-cluster">
@@ -1119,6 +1120,50 @@
           <span id="piste-hud-dot" style="width:10px;height:10px;border-radius:50%;background:#e2e8f0;display:inline-block;border:1.5px solid #ffffff;"></span>
           <span id="piste-hud-text" style="color:#f8fafc;">Fuera de pista · 0%</span>
         </div>
+
+        <aside id="shader-drawer" style="display:none;position:absolute;top:110px;left:16px;width:270px;max-width:calc(100vw - 32px);max-height:calc(100vh - 200px);overflow-y:auto;background:linear-gradient(155deg,rgba(15,25,44,0.94),rgba(10,17,30,0.92));backdrop-filter:blur(14px);border:1.5px solid rgba(125,211,252,0.35);border-radius:8px;padding:12px 14px;box-shadow:var(--lp-shadow);pointer-events:auto;z-index:25;flex-direction:column;gap:10px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#cbd5e1;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.1);border-radius:6px;padding:5px 9px;">
+            <span><strong id="shader-hud-fps" style="color:#34d399;">60</strong> FPS</span>
+            <span>Calls: <strong id="shader-hud-calls" style="color:#ffffff;">--</strong></span>
+            <span style="color:#7dd3fc;font-weight:700;">Shader Alpino</span>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;">
+              <label for="sl-sun">Ángulo Sol</label>
+              <span id="val-sun" style="color:#fde68a;font-weight:700;">128°</span>
+            </div>
+            <input id="sl-sun" type="range" min="0" max="360" step="1" value="128" style="width:100%;accent-color:#38bdf8;" />
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;">
+              <label for="sl-lavender">Tono Lavanda</label>
+              <span id="val-lavender" style="color:#c7d2fe;font-weight:700;">90%</span>
+            </div>
+            <input id="sl-lavender" type="range" min="0" max="1.5" step="0.02" value="0.90" style="width:100%;accent-color:#818cf8;" />
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;">
+              <label for="sl-corduroy">Relieve Corduroy</label>
+              <span id="val-corduroy" style="color:#bae6fd;font-weight:700;">1.25</span>
+            </div>
+            <input id="sl-corduroy" type="range" min="0" max="2.5" step="0.05" value="1.25" style="width:100%;accent-color:#38bdf8;" />
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;">
+              <label for="sl-track">Profundidad Huellas</label>
+              <span id="val-track" style="color:#93c5fd;font-weight:700;">1.30</span>
+            </div>
+            <input id="sl-track" type="range" min="0" max="2.4" step="0.05" value="1.30" style="width:100%;accent-color:#60a5fa;" />
+          </div>
+          <div style="display:flex;flex-direction:column;gap:3px;font-size:12px;">
+            <div style="display:flex;justify-content:space-between;">
+              <label for="sl-rock">Roca Granito</label>
+              <span id="val-rock" style="color:#cbd5e1;font-weight:700;">0%</span>
+            </div>
+            <input id="sl-rock" type="range" min="0" max="1" step="0.02" value="0" style="width:100%;accent-color:#94a3b8;" />
+          </div>
+          <button id="btn-wireframe" type="button" class="btn-mode" style="width:100%;font-size:12px;">Modo Wireframe</button>
+        </aside>
 
         <div id="jump-toast" style="display:none;position:absolute;top:116px;left:50%;transform:translateX(-50%);background:linear-gradient(135deg,#f97316,#ea580c);color:#ffffff;font-size:14px;font-weight:900;letter-spacing:0.04em;padding:7px 18px;border:1.5px solid #fed7aa;clip-path:polygon(10px 0,100% 0,calc(100% - 10px) 100%,0 100%);box-shadow:0 6px 0 rgba(154,52,18,0.75),0 12px 24px rgba(0,0,0,0.45);z-index:25;pointer-events:none;"></div>
 
