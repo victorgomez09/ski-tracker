@@ -22,7 +22,7 @@ export class ProceduralVegetation {
   private readonly maxRocks: number;
   private readonly noise = new AlpineNoise(28080);
 
-  constructor(terrain: ProceduralTerrain, count = 2600, rockCount = 550) {
+  constructor(terrain: ProceduralTerrain, count = 4500, rockCount = 650) {
     this.maxTrees = count;
     this.maxRocks = rockCount;
 

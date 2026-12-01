@@ -102,9 +102,9 @@ export class SceneManager {
     // Inicializar mundo
     this.initWorld();
 
-    // Si viene ?resortId= desde la app móvil o URL, cargar estación + DEM real
+    // Si viene ?resortId=, ?resort= o ?estacion= desde la app móvil o URL, cargar estación + DEM real
     const urlParams = new URLSearchParams(window.location.search);
-    const resortParam = urlParams.get('resortId') || urlParams.get('resort');
+    const resortParam = urlParams.get('resortId') || urlParams.get('resort') || urlParams.get('estacion');
     if (resortParam) {
       ResortDataService.fetchFromBackend(resortParam).then((liveData) => {
         if (liveData) {
@@ -162,7 +162,7 @@ export class SceneManager {
     this.lifts = new ProceduralLifts(this.terrain, this.projection, resortData.lifts, true);
     this.scene.add(this.lifts.group);
 
-    this.vegetation = new ProceduralVegetation(this.terrain, 2600, 550);
+    this.vegetation = new ProceduralVegetation(this.terrain, 4500, 650);
     this.scene.add(this.vegetation.group);
 
     const initialSpawns = this.computeResortSpawns(resortData);
@@ -229,7 +229,7 @@ export class SceneManager {
 
     const hint = document.getElementById('controls-hint');
     if (hint) {
-      hint.textContent = 'WASD / Flechas para carvear · Espacio frenar · R base';
+      hint.textContent = 'WASD / Flechas carvear · Shift/J saltar · Espacio frenar · R base';
     }
 
     const loader = document.getElementById('loading-screen');
@@ -702,7 +702,7 @@ export class SceneManager {
     if (hint) {
       hint.textContent = isOrbit
         ? 'Arrastra para rotar · Rueda/Pellizca para zoom'
-        : 'WASD / Flechas para carvear · Espacio frenar · R base';
+        : 'WASD / Flechas carvear · Shift/J saltar · Espacio frenar · R base';
     }
 
     const touchControls = document.getElementById('skier-touch-controls');

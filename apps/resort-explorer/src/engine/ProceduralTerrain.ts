@@ -154,10 +154,6 @@ export class ProceduralTerrain {
     geometry.computeVertexNormals();
   }
 
-  /**
-   * Reconstruye la montaña abarcando el dominio completo de la estación (10 o 270+ pistas)
-   * usando elevación satelital real de AWS Terrarium si está disponible.
-   */
   public rebuildFromResort(projection: GeoProjection, data: ResortDataPayload, awsDem: TerrariumDEM | null = null) {
     this.demGrid = null;
     this.awsDem = awsDem;
@@ -232,7 +228,6 @@ export class ProceduralTerrain {
       this.verticalDropMeters = Math.max(80, demMax - demMin);
     }
 
-    // Abarcar toda la estación completa con margen amplio de valle y cumbre
     const maxAbs = Math.max(Math.abs(minX), Math.abs(maxX), Math.abs(minZ), Math.abs(maxZ), 600);
     const newSize = Math.max(1600, Math.min(22000, Math.ceil((maxAbs * 2.6) / 200) * 200));
     this.width = newSize;
@@ -565,11 +560,39 @@ export class ProceduralTerrain {
     return this.calculateElevation(x, z);
   }
 
+  public getMeshElevationAt(x: number, z: number): number {
+    const pos = this.mesh?.geometry?.attributes?.position;
+    if (!pos) return this.getElevationAt(x, z);
+
+    const seg = this.segments;
+    const stride = seg + 1;
+    const u = ((x + this.width * 0.5) / this.width) * seg;
+    const v = ((z + this.depth * 0.5) / this.depth) * seg;
+
+    if (u < 0 || u >= seg || v < 0 || v >= seg) {
+      return this.getElevationAt(x, z);
+    }
+
+    const ix = Math.floor(u);
+    const iz = Math.floor(v);
+    const fx = u - ix;
+    const fz = v - iz;
+
+    const ha = pos.getY(iz * stride + ix);
+    const hd = pos.getY(iz * stride + ix + 1);
+    const hb = pos.getY((iz + 1) * stride + ix);
+    const hc = pos.getY((iz + 1) * stride + ix + 1);
+
+    if (fx + fz <= 1.0) {
+      return ha + fx * (hd - ha) + fz * (hb - ha);
+    }
+    return hc + (1.0 - fx) * (hb - hc) + (1.0 - fz) * (hd - hc);
+  }
+
   private calculateDataDrivenElevation(x: number, z: number): number {
-    // Interpolación suave IDW sobre los puntos reales de remontes y pistas de la estación
     let weightedSum = 0;
     let weightTotal = 0;
-    const smoothingSq = 180 * 180; // Suaviza transiciones para laderas esquiables naturales
+    const smoothingSq = 180 * 180;
 
     for (let i = 0; i < this.customAnchors.length; i++) {
       const a = this.customAnchors[i];
@@ -583,7 +606,6 @@ export class ProceduralTerrain {
 
     const baseHeight = weightTotal > 0 ? weightedSum / weightTotal : 14;
 
-    // Micro-relieve montañoso natural acorde a la escala de la estación
     const nx = x * 0.0035;
     const nz = z * 0.0035;
     const ridgeNoise =
@@ -596,39 +618,29 @@ export class ProceduralTerrain {
     return Math.max(14, (baseHeight + ridgeNoise) * boundsFalloff);
   }
 
-  /**
-   * Modelo orográfico exacto de Valdesquí:
-   * Las cumbres están en z > 0 (Sur). El valle bajo está en z < 0 (Norte).
-   */
   private calculateElevation(x: number, z: number): number {
-    // 1. Pendiente general del anfiteatro: sube hacia el sur (z > 0)
     const zSlopeProgress = (z + 150) / 450;
     const generalSlope = Math.max(0, zSlopeProgress) * 98;
 
-    // 2. Pico Bola del Mundo (Sureste / x ~ +220, z ~ +290, cota 2.265 m)
     const dxBola = x - 220;
     const dzBola = z - 290;
     const distBola = Math.sqrt(dxBola * dxBola + dzBola * dzBola);
     const domeBola = Math.max(0, 1.0 - distBola / 240);
     const hBola = Math.pow(domeBola, 1.7) * 88;
 
-    // 3. Pico Valdemartín (Suroeste / x ~ -210, z ~ +320, cota 2.280 m)
     const dxValde = x - (-210);
     const dzValde = z - 320;
     const distValde = Math.sqrt(dxValde * dxValde + dzValde * dzValde);
     const domeValde = Math.max(0, 1.0 - distValde / 260);
     const hValde = Math.pow(domeValde, 1.7) * 95;
 
-    // 4. Loma central divisoria (La Loma) que desciende hacia Prado Llano
     const lomaDist = Math.abs(x * 0.009);
     const lomaFactor = Math.exp(-lomaDist * lomaDist * 3.5);
     const lomaRidge = lomaFactor * Math.max(0, (z + 180) * 0.10);
 
-    // 5. Suavizado de bordes del mapa
     const distCenter = Math.sqrt(x * x + z * z);
     const boundsFalloff = Math.max(0, 1.0 - Math.pow(distCenter / (this.width * 0.72), 3.0));
 
-    // 6. Micro-relieve granítico de Guadarrama
     const nx = x * 0.004;
     const nz = z * 0.004;
     let micro = Math.sin(nx * 2.2 + nz * 1.8) * 8;
@@ -636,7 +648,6 @@ export class ProceduralTerrain {
 
     const totalHeight = (generalSlope + hBola + hValde + lomaRidge + micro) * boundsFalloff;
 
-    // Cota base mínima en Prado Llano
     return Math.max(14, totalHeight + 14);
   }
 }

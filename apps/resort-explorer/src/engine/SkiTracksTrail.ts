@@ -26,8 +26,8 @@ export class SkiTracksTrail {
       opacity: 0.36,
       depthWrite: false,
       polygonOffset: true,
-      polygonOffsetFactor: -14.0,
-      polygonOffsetUnits: -14.0,
+      polygonOffsetFactor: -4.0,
+      polygonOffsetUnits: -4.0,
     });
 
     this.mesh = new THREE.InstancedMesh(geom, mat, this.maxGrooves);
