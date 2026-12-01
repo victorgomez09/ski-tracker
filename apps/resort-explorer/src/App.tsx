@@ -467,7 +467,7 @@ export const App: React.FC = () => {
       >
         <div
           id="minimap-widget"
-          className="pointer-events-auto relative h-[156px] w-[156px] sm:h-44 sm:w-44 rounded-full border-2 border-white/25 bg-slate-950/80 backdrop-blur-md shadow-2xl overflow-hidden cursor-pointer"
+          className="pointer-events-auto relative h-39 w-39 sm:h-44 sm:w-44 rounded-full border-2 border-white/25 bg-slate-950/80 backdrop-blur-md shadow-2xl overflow-hidden cursor-pointer"
         >
           <canvas id="minimap-canvas" width={180} height={180} className="block h-full w-full" />
           <div className="absolute top-2 right-2 flex flex-col gap-1">

@@ -1,4 +1,8 @@
 import * as THREE from 'three';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { SSAOPass } from 'three/examples/jsm/postprocessing/SSAOPass.js';
 import { ProceduralTerrain } from './ProceduralTerrain.js';
 import { ProceduralPistes } from './ProceduralPistes.js';
 import { ProceduralLifts } from './ProceduralLifts.js';
@@ -35,6 +39,29 @@ export const DEFAULT_SHADER_PRESET: ShaderPreset = {
 };
 
 const SHADER_PRESET_STORAGE_KEY = 'resort-explorer-shader-preset-v1';
+
+class MountainSSAOPass extends SSAOPass {
+  constructor(scene: THREE.Scene, camera: THREE.Camera, private sky: THREE.Object3D) {
+    super(scene, camera, 1, 1, 16);
+    this.kernelRadius = 4;
+  }
+
+  override renderOverride(
+    renderer: THREE.WebGLRenderer,
+    material: THREE.Material,
+    target: THREE.WebGLRenderTarget,
+    clearColor?: THREE.ColorRepresentation,
+    clearAlpha?: number
+  ) {
+    const visible = this.sky.visible;
+    this.sky.visible = false;
+    try {
+      super.renderOverride(renderer, material, target, clearColor, clearAlpha);
+    } finally {
+      this.sky.visible = visible;
+    }
+  }
+}
 
 export function loadShaderPreset(): ShaderPreset {
   try {
@@ -112,6 +139,9 @@ export class SceneManager {
   private weather!: WeatherAtmosphere;
   private traffic!: MountainTraffic;
   private sunLight!: THREE.DirectionalLight;
+  private composer: EffectComposer | null = null;
+  private ssaoPass: MountainSSAOPass | null = null;
+  private outputPass: OutputPass | null = null;
   private graphicsSettings: GraphicsSettings = new GraphicsSettings();
   private activeLiveWeather: LiveWeatherInfo | null = null;
   private fpsFrames = 0;
@@ -205,6 +235,7 @@ export class SceneManager {
 
     // Iluminación
     this.setupLighting();
+    this.applyGraphicsConfig(this.graphicsSettings.getConfig());
 
     // Desbloquear audio al interactuar con teclado o puntero + controles de cámara aérea
     const unlockAudio = () => {
@@ -264,7 +295,7 @@ export class SceneManager {
     bounceSnowLight.position.set(-400, 120, -400);
     this.scene.add(bounceSnowLight);
 
-    this.weather = new WeatherAtmosphere(this.scene, hemiLight, this.sunLight, bounceSnowLight);
+    this.weather = new WeatherAtmosphere(this.scene, this.renderer, hemiLight, this.sunLight, bounceSnowLight);
   }
 
   /** Inicializa todos los sistemas 3D de la montaña una vez seleccionada una estación. */
@@ -726,6 +757,8 @@ export class SceneManager {
   private applyGraphicsConfig(cfg: GraphicsConfig) {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, cfg.pixelRatioMax));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.weather.setEnvironmentEnabled(cfg.preset !== 'low');
+    this.configurePostProcessing(cfg.preset === 'high' || cfg.preset === 'ultra');
 
     this.renderer.shadowMap.enabled = cfg.shadowsEnabled;
     if (this.sunLight) {
@@ -765,6 +798,45 @@ export class SceneManager {
       this.hudSnapshot.riderMode = cfg.riderMode || 'ski';
     }
     this.emitHud();
+  }
+
+  private configurePostProcessing(enabled: boolean) {
+    if (enabled && !this.composer) {
+      this.composer = new EffectComposer(this.renderer);
+      this.composer.renderTarget1.samples = 2;
+      this.composer.renderTarget2.samples = 2;
+      this.ssaoPass = new MountainSSAOPass(this.scene, this.camera, this.weather.getSkyDome());
+      this.outputPass = new OutputPass();
+      this.composer.addPass(new RenderPass(this.scene, this.camera));
+      this.composer.addPass(this.ssaoPass);
+      this.composer.addPass(this.outputPass);
+    } else if (!enabled && this.composer) {
+      this.ssaoPass?.dispose();
+      this.ssaoPass?.ssaoMaterial.dispose();
+      this.ssaoPass?.noiseTexture.dispose();
+      this.outputPass?.dispose();
+      this.composer.dispose();
+      this.composer = null;
+      this.ssaoPass = null;
+      this.outputPass = null;
+    }
+    if (this.composer) {
+      this.composer.setPixelRatio(this.renderer.getPixelRatio());
+      this.composer.setSize(window.innerWidth, window.innerHeight);
+    }
+  }
+
+  private renderScene() {
+    if (this.composer && this.ssaoPass) {
+      const uniforms = this.ssaoPass.ssaoMaterial.uniforms;
+      uniforms.cameraNear.value = this.camera.near;
+      uniforms.cameraFar.value = this.camera.far;
+      uniforms.cameraProjectionMatrix.value.copy(this.camera.projectionMatrix);
+      uniforms.cameraInverseProjectionMatrix.value.copy(this.camera.projectionMatrixInverse);
+      this.composer.render();
+    } else {
+      this.renderer.render(this.scene, this.camera);
+    }
   }
 
   public setWeatherMode(mode: WeatherMode | 'night' | 'sunset') {
@@ -929,6 +1001,7 @@ export class SceneManager {
     this.camera.aspect = window.innerWidth / window.innerHeight;
     this.camera.updateProjectionMatrix();
     this.renderer.setSize(window.innerWidth, window.innerHeight);
+    this.composer?.setSize(window.innerWidth, window.innerHeight);
   }
 
   private animate() {
@@ -947,7 +1020,7 @@ export class SceneManager {
     }
 
     if (this.isPaused) {
-      this.renderer.render(this.scene, this.camera);
+      this.renderScene();
       return;
     }
 
@@ -1072,6 +1145,6 @@ export class SceneManager {
       this.emitHud();
     }
 
-    this.renderer.render(this.scene, this.camera);
+    this.renderScene();
   }
 }

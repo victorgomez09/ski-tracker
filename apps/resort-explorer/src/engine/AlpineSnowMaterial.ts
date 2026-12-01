@@ -183,6 +183,7 @@ export interface AlpineSnowUniforms {
   uLavenderStrength: { value: number };
   uRockAmount: { value: number };
   uGlitterIntensity: { value: number };
+  uWetness: { value: number };
   uAerialHighlight: { value: number };
   uLivePts: { value: THREE.Vector4[] };
   uLiveCount: { value: number };
@@ -212,7 +213,7 @@ export function createAlpineSnowMaterial(
     wireframe,
   });
 
-  mat.customProgramCacheKey = () => 'valdesqui-alpine-snow-v3';
+  mat.customProgramCacheKey = () => 'valdesqui-alpine-snow-v4';
 
   mat.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, snowUniforms);
@@ -253,6 +254,7 @@ export function createAlpineSnowMaterial(
         uniform float uLavenderStrength;
         uniform float uRockAmount;
         uniform float uGlitterIntensity;
+        uniform float uWetness;
         uniform float uAerialHighlight;
         uniform vec4 uLivePts[${MAX_LIVE_TRACK_PTS}];
         uniform int uLiveCount;
@@ -486,7 +488,8 @@ export function createAlpineSnowMaterial(
       `#include <roughnessmap_fragment>
        roughnessFactor = mix(0.87, 0.79, valPisteMask);
        roughnessFactor = mix(roughnessFactor, 0.42, clamp(valTrackGroove, 0.0, 1.0) * 0.85);
-       roughnessFactor = mix(roughnessFactor, 0.92, clamp(valTrackBerm * 0.65, 0.0, 0.65));`
+       roughnessFactor = mix(roughnessFactor, 0.92, clamp(valTrackBerm * 0.65, 0.0, 0.65));
+       roughnessFactor = mix(roughnessFactor, roughnessFactor * 0.75, clamp(uWetness, 0.0, 1.0));`
     );
 
     shader.fragmentShader = shader.fragmentShader.replace(

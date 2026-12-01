@@ -42,6 +42,13 @@ export class WeatherAtmosphere {
   private headlampTarget: THREE.Object3D;
 
   private skyDome: THREE.Mesh;
+  private environmentScene = new THREE.Scene();
+  private environmentGenerator: THREE.PMREMGenerator;
+  private environmentTarget: THREE.WebGLRenderTarget | null = null;
+  private environmentEnabled = false;
+  private environmentElapsed = 0;
+  private environmentColors = Array.from({ length: 4 }, () => new THREE.Color());
+  private environmentSunDir = new THREE.Vector3();
   private skyUniforms: {
     uZenithColor: { value: THREE.Color };
     uMidColor: { value: THREE.Color };
@@ -106,6 +113,7 @@ export class WeatherAtmosphere {
 
   constructor(
     scene: THREE.Scene,
+    renderer: THREE.WebGLRenderer,
     hemiLight: THREE.HemisphereLight,
     sunLight: THREE.DirectionalLight,
     bounceLight: THREE.DirectionalLight
@@ -114,6 +122,7 @@ export class WeatherAtmosphere {
     this.hemiLight = hemiLight;
     this.sunLight = sunLight;
     this.bounceLight = bounceLight;
+    this.environmentGenerator = new THREE.PMREMGenerator(renderer);
 
     // 1. Cúpula de cielo procedural (sigue a la cámara para no sufrir clipping con drawDistance)
     this.skyUniforms = {
@@ -155,6 +164,8 @@ export class WeatherAtmosphere {
             col += uSunGlow * pow(sunDot, 10.0) * 0.12;
             col += uSunGlow * pow(sunDot, 160.0) * 0.28;
             gl_FragColor = vec4(col, 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
           }
         `,
       })
@@ -162,6 +173,7 @@ export class WeatherAtmosphere {
     this.skyDome.frustumCulled = false;
     this.skyDome.renderOrder = -1;
     this.scene.add(this.skyDome);
+    this.environmentScene.add(new THREE.Mesh(this.skyDome.geometry, this.skyDome.material));
 
     // 2. Foco frontal nocturno
     this.headlamp = new THREE.SpotLight(0xfffbeb, 0, 95, Math.PI / 4.5, 0.45, 1.2);
@@ -461,7 +473,53 @@ export class WeatherAtmosphere {
   /** Oculta partículas de nieve/lluvia cercanas en vista orbital aérea. */
   public setAerialView(enabled: boolean) {
     this.isAerialView = enabled;
+    const shadowHalf = enabled ? 1600 : 320;
+    const camera = this.sunLight.shadow.camera;
+    camera.left = camera.bottom = -shadowHalf;
+    camera.right = camera.top = shadowHalf;
+    camera.far = enabled ? 5000 : 2200;
+    camera.updateProjectionMatrix();
     this.applyStateToScene(this.currentState);
+  }
+
+  public getSkyDome(): THREE.Mesh {
+    return this.skyDome;
+  }
+
+  public setEnvironmentEnabled(enabled: boolean) {
+    if (this.environmentEnabled === enabled) return;
+    this.environmentEnabled = enabled;
+    if (enabled) {
+      this.updateEnvironment(true);
+    } else {
+      this.scene.environment = null;
+      this.environmentTarget?.dispose();
+      this.environmentTarget = null;
+    }
+    this.applyStateToScene(this.currentState);
+  }
+
+  private updateEnvironment(force = false) {
+    if (!this.environmentEnabled) return;
+    const colors = [this.currentState.skyZenith, this.currentState.skyMid,
+      this.currentState.skyHorizon, this.currentState.sunGlow];
+    const changed = colors.some((color, i) =>
+      Math.max(
+        Math.abs(color.r - this.environmentColors[i].r),
+        Math.abs(color.g - this.environmentColors[i].g),
+        Math.abs(color.b - this.environmentColors[i].b)
+      ) > 0.02
+    ) || this.currentState.sunDir.distanceToSquared(this.environmentSunDir) > 0.0025;
+    if (!force && !changed) return;
+
+    const target = this.environmentGenerator.fromScene(this.environmentScene, 0, 0.1, 5000, { size: 128 });
+    const previous = this.environmentTarget;
+    this.environmentTarget = target;
+    this.scene.environment = target.texture;
+    this.scene.environmentIntensity = 0.3;
+    previous?.dispose();
+    colors.forEach((color, i) => this.environmentColors[i].copy(color));
+    this.environmentSunDir.copy(this.currentState.sunDir);
   }
 
   /** Ajusta el azimut solar en grados y actualiza la posición de la luz direccional y el cielo. */
@@ -615,15 +673,16 @@ export class WeatherAtmosphere {
 
   private syncSunLightTransform(sunDir: THREE.Vector3) {
     const snap = 6.0;
+    const distance = this.isAerialView ? 2400 : 750;
     const sx = Math.round(this.shadowAnchor.x / snap) * snap;
     const sy = Math.round(this.shadowAnchor.y / snap) * snap;
     const sz = Math.round(this.shadowAnchor.z / snap) * snap;
 
     this.sunLight.target.position.set(sx, sy, sz);
     this.sunLight.position.set(
-      sx + sunDir.x * 750,
-      sy + sunDir.y * 750,
-      sz + sunDir.z * 750
+      sx + sunDir.x * distance,
+      sy + sunDir.y * distance,
+      sz + sunDir.z * distance
     );
     this.sunLight.target.updateMatrixWorld();
   }
@@ -655,7 +714,7 @@ export class WeatherAtmosphere {
     this.hemiLight.color.copy(s.hemiSkyColor);
     const neutralGround = new THREE.Color(0xa6aec2);
     this.hemiLight.groundColor.copy(neutralGround).lerp(s.hemiGroundColor, Math.min(1, this.lavenderStrength));
-    this.hemiLight.intensity = s.hemiIntensity;
+    this.hemiLight.intensity = s.hemiIntensity * (this.environmentEnabled ? 0.85 : 1);
 
     // Luz solar principal + rebote sutil
     this.sunLight.color.copy(s.sunColor);
@@ -691,6 +750,7 @@ export class WeatherAtmosphere {
       this.terrain.setSunDirection(s.sunDir);
       this.terrain.setSunColor(s.sunColor);
       this.terrain.setGlitterIntensity(s.glitterIntensity);
+      this.terrain.setWetness(s.rainOpacity);
     }
   }
 
@@ -821,6 +881,11 @@ export class WeatherAtmosphere {
     c.glitterIntensity = THREE.MathUtils.lerp(c.glitterIntensity, t.glitterIntensity, alpha);
 
     this.applyStateToScene(c);
+    this.environmentElapsed += clampedDt;
+    if (this.environmentElapsed >= 1) {
+      this.environmentElapsed = 0;
+      this.updateEnvironment();
+    }
 
     // Actualizar foco nocturno delante del esquiador
     if (c.headlampIntensity > 0.05 && skierPos) {

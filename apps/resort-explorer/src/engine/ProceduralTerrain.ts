@@ -108,6 +108,7 @@ export class ProceduralTerrain {
       uLavenderStrength: { value: 0.90 },
       uRockAmount: { value: 0.0 },
       uGlitterIntensity: { value: 1.0 },
+      uWetness: { value: 0 },
       uAerialHighlight: { value: 0.0 },
       uLivePts: { value: this.liveTrackPtsArr },
       uLiveCount: { value: 0 },
@@ -718,6 +719,10 @@ export class ProceduralTerrain {
 
   public setGlitterIntensity(val: number) {
     this.snowUniforms.uGlitterIntensity.value = val;
+  }
+
+  public setWetness(val: number) {
+    this.snowUniforms.uWetness.value = val;
   }
 
   public setAerialHighlight(enabled: boolean) {
