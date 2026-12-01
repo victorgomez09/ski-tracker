@@ -41,6 +41,10 @@ function SliderRow({ label, valueLabel, min, max, step, value, onChange }: Slide
   );
 }
 
+/**
+ * Panel lateral de ajustes visuales del terreno y atmósfera alpina (Alpine Shader).
+ * Todos los cambios se aplican en tiempo real sobre SceneManager y se persisten en localStorage.
+ */
 export const ShaderDrawer: React.FC<ShaderDrawerProps> = ({
   open,
   onClose,

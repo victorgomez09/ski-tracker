@@ -11,6 +11,10 @@ interface GraphicsModalProps {
   onUpdate: (partial: Partial<GraphicsConfig>) => void;
 }
 
+/**
+ * Modal de configuración gráfica (calidad, resolución, distancia de visión, densidad de vegetación)
+ * y opciones del rider (stance de snowboard y tracker de sesión).
+ */
 export const GraphicsModal: React.FC<GraphicsModalProps> = ({
   open,
   onClose,
@@ -173,6 +177,9 @@ interface PauseModalProps {
   onOpenResortMap: () => void;
 }
 
+/**
+ * Menú de pausa principal: permite reanudar, teletransportarse a cima/base, cambiar de estación o abrir gráficos.
+ */
 export const PauseModal: React.FC<PauseModalProps> = ({
   open,
   resortName,
@@ -240,6 +247,9 @@ interface MultiplayerModalProps {
   onTeleportPeer: (userId: string) => void;
 }
 
+/**
+ * Modal de sesión multijugador: conexión a sala por código, lista de compañeros conectados y teletransporte hacia ellos.
+ */
 export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   open,
   onClose,
@@ -345,6 +355,10 @@ export const MultiplayerModal: React.FC<MultiplayerModalProps> = ({
   );
 };
 
+/**
+ * Contenedores DOM con IDs fijos que monta TacticalMinimap para el mapa táctico ampliado con Leaflet
+ * (rotación, zoom y tarjeta de confirmación de teletransporte #expanded-selection-menu).
+ */
 export const LeafletOverlays: React.FC = () => (
   <>
     <div
@@ -375,7 +389,7 @@ export const LeafletOverlays: React.FC = () => (
         </div>
         <div
           id="expanded-selection-menu"
-          className="hidden absolute bottom-5 left-1/2 -translate-x-1/2 z-[1000] w-[92vw] max-w-md flex-col gap-3 rounded-2xl border border-white/15 bg-slate-950/95 backdrop-blur-xl p-4 text-slate-100 shadow-2xl"
+          className="hidden absolute bottom-5 left-1/2 -translate-x-1/2 z-1000 w-[92vw] max-w-md flex-col gap-3 rounded-2xl border border-white/15 bg-slate-950/95 backdrop-blur-xl p-4 text-slate-100 shadow-2xl"
         />
       </div>
     </div>

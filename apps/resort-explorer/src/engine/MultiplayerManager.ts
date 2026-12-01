@@ -140,6 +140,7 @@ export class MultiplayerManager {
     }
   }
 
+  /** Cierra la sesión multijugador y limpia los avatares remotos de la escena. */
   public disconnect() {
     if (this.ws) {
       try {
@@ -271,6 +272,7 @@ export class MultiplayerManager {
     tex.needsUpdate = true;
   }
 
+  /** Envía el estado actual del jugador local (posición, rumbo, velocidad, postura) al resto de la sala. */
   public sendLocalState(pkt: Omit<RemotePlayerPacket, 'type' | 'userId' | 'name'>) {
     if (!this.ws || this.ws.readyState !== WebSocket.OPEN) return;
     const now = performance.now();
@@ -280,6 +282,7 @@ export class MultiplayerManager {
     this.ws.send(JSON.stringify({ type: 'state', ...pkt }));
   }
 
+  /** Interpola suavemente las posiciones y posturas de todos los compañeros remotos en cada frame. */
   public update(dt: number) {
     const clampedDt = Math.min(dt, 0.05);
     this.animTime += clampedDt;
@@ -315,6 +318,7 @@ export class MultiplayerManager {
     });
   }
 
+  /** Devuelve la lista resumida de compañeros conectados para mostrar en UI y minimapa. */
   public getPeersForUI(): PeerSummary[] {
     const list: PeerSummary[] = [];
     this.peers.forEach((p) => {
@@ -330,6 +334,7 @@ export class MultiplayerManager {
     return list;
   }
 
+  /** Obtiene la posición y rumbo actual de un compañero para teletransportarse junto a él. */
   public getPeerPosition(userId: string): { x: number; z: number; heading: number } | null {
     const p = this.peers.get(userId);
     if (!p) return null;

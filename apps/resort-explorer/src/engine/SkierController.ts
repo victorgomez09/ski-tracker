@@ -143,6 +143,7 @@ export class SkierController {
     this.respawnAtBase();
   }
 
+  /** Registra los colisionadores estáticos de árboles, rocas, pilonas y vallas de pista. */
   public setStaticColliders(circles: WorldCircleCollider[], fences: WorldFenceCollider[]) {
     this.staticCircleGrid.clear();
     this.staticFenceGrid.clear();
@@ -230,6 +231,7 @@ export class SkierController {
     }
   }
 
+  /** Embarca al jugador en el remonte cercano si está dentro del radio de embarque. */
   public boardNearbyLift(): boolean {
     if (this.ridingLift || !this.nearbyLift) return false;
     const dist = this.nearbyLift.startPos.distanceTo(this.nearbyLift.endPos);
@@ -248,6 +250,7 @@ export class SkierController {
     return true;
   }
 
+  /** Adelanta el viaje en remonte y suelta al jugador directamente en la estación superior. */
   public skipLiftRide() {
     if (!this.ridingLift) return;
     const { lift } = this.ridingLift;
@@ -283,6 +286,7 @@ export class SkierController {
     this.input[key] = active;
   }
 
+  /** Recupera al esquiador tras una caída (manual o al agotarse el temporizador) con breve inmunidad. */
   public recoverFromCrash() {
     if (!this.isCrashed) return;
     this.isCrashed = false;
@@ -302,6 +306,7 @@ export class SkierController {
     this.velocity.copy(forward).multiplyScalar(2.4);
   }
 
+  /** Dispara el estado de caída (Crash & Recovery): suelta esquís si va rápido y reproduce sonido de impacto. */
   private triggerCrash(reason: string, tumbleDir = 1) {
     if (this.isCrashed || this.ridingLift || this.recoveryGraceSec > 0) return;
     this.isCrashed = true;
@@ -462,6 +467,7 @@ export class SkierController {
     this.airSpinAngle = 0;
   }
 
+  /** Resuelve colisiones contra árboles, rocas, tráfico IA y vallas laterales de pista. */
   private resolveCollisions(dynamicColliders: WorldCircleCollider[]) {
     const riderRadius = 0.55;
     const cs = this.colliderCellSize;
@@ -567,6 +573,7 @@ export class SkierController {
     }
   }
 
+  /** Paso principal de física, remontes, colisiones, cámara multi-modo y telemetría por frame. */
   public update(
     dt: number,
     camera: THREE.PerspectiveCamera,
@@ -988,14 +995,25 @@ export class SkierController {
     this.currentCrouch = THREE.MathUtils.lerp(this.currentCrouch, targetCrouch, poseLerp);
     this.currentSkid = THREE.MathUtils.lerp(this.currentSkid, targetSkid, poseLerp);
 
-    this.avatar.group.position.copy(this.position);
+    const prevAvatarY = this.avatar.group.position.y;
+    this.avatar.group.position.x = this.position.x;
+    this.avatar.group.position.z = this.position.z;
+    if (this.isGrounded && Math.abs(this.position.y - prevAvatarY) < 1.5) {
+      this.avatar.group.position.y = THREE.MathUtils.lerp(
+        prevAvatarY,
+        this.position.y,
+        1 - Math.exp(-20 * clampedDt)
+      );
+    } else {
+      this.avatar.group.position.y = this.position.y;
+    }
 
     // Alinear el avatar suavemente con el vector forward y la normal del terreno
     const slopeForward = forward.clone().projectOnPlane(normal).normalize();
     const slopeRight = new THREE.Vector3().crossVectors(normal, slopeForward).normalize();
     const rotMatrix = new THREE.Matrix4().makeBasis(slopeRight, normal, slopeForward);
     const targetQuat = new THREE.Quaternion().setFromRotationMatrix(rotMatrix);
-    this.avatar.group.quaternion.slerp(targetQuat, 1 - Math.exp(-12 * clampedDt));
+    this.avatar.group.quaternion.slerp(targetQuat, 1 - Math.exp(-9.5 * clampedDt));
     this.avatar.updatePose({
       roll: this.currentRoll,
       crouch: this.currentCrouch,

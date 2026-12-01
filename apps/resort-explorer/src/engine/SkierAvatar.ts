@@ -49,6 +49,16 @@ export class SkierAvatar {
   private riderMode: RiderMode = 'ski';
   private stance: SnowboardStance = 'regular';
 
+  // Estado interno suavizado para evitar saltos bruscos entre poses
+  private smoothRoll = 0;
+  private smoothCrouch = 0.1;
+  private smoothSkid = 0;
+  private smoothSteer = 0;
+  private smoothAir = 0;
+  private smoothPush = 0;
+  private smoothSpeed = 0;
+  private lastPoseTimeSec = -1;
+
   constructor(jacketColor = 0xdc2626) {
     this.buildSkier(jacketColor);
   }
@@ -528,27 +538,48 @@ export class SkierAvatar {
    */
   public updatePose(pose: AvatarPoseInput) {
     const { roll, crouch, skidAngle, steerInput, speedMs, isGrounded, landingImpact, isPushing, timeSec } = pose;
-    const airTuck = isGrounded ? 0 : 0.34;
-    const speedFactor = Math.min(1, speedMs / 18);
-    const turnCompress = Math.abs(roll) * 0.22;
-    const microBounce = isGrounded
-      ? (speedMs > 1.2 ? Math.sin(timeSec * 12.0) * 0.014 * speedFactor : Math.sin(timeSec * 2.2) * 0.01)
-      : 0;
-    const totalCrouch = Math.min(1.25, crouch + landingImpact * 0.55 + airTuck * 0.45 + turnCompress);
+    const rawDt = this.lastPoseTimeSec >= 0 ? timeSec - this.lastPoseTimeSec : 0.016;
+    this.lastPoseTimeSec = timeSec;
+    const dt = rawDt > 0 && rawDt < 0.25 ? rawDt : 0.016;
+
+    const kFast = 1 - Math.exp(-12 * dt);
+    const kMed = 1 - Math.exp(-8.5 * dt);
+    const kAir = 1 - Math.exp(-10 * dt);
+
+    this.smoothRoll = THREE.MathUtils.lerp(this.smoothRoll, roll, kFast);
+    this.smoothCrouch = THREE.MathUtils.lerp(this.smoothCrouch, crouch, kFast);
+    this.smoothSkid = THREE.MathUtils.lerp(this.smoothSkid, skidAngle, kFast);
+    this.smoothSteer = THREE.MathUtils.lerp(this.smoothSteer, steerInput, kMed);
+    this.smoothAir = THREE.MathUtils.lerp(this.smoothAir, isGrounded ? 0 : 1, kAir);
+    this.smoothPush = THREE.MathUtils.lerp(this.smoothPush, isPushing ? 1 : 0, kMed);
+    this.smoothSpeed = THREE.MathUtils.lerp(this.smoothSpeed, speedMs, kMed);
+
+    const sRoll = this.smoothRoll;
+    const sCrouch = this.smoothCrouch;
+    const sSkid = this.smoothSkid;
+    const sSteer = this.smoothSteer;
+    const sAir = this.smoothAir;
+    const sSpeed = this.smoothSpeed;
+
+    const airTuck = sAir * 0.34;
+    const speedFactor = Math.min(1, sSpeed / 18);
+    const turnCompress = Math.abs(sRoll) * 0.22;
+    const microBounce = (1 - sAir) * (sSpeed > 1.2 ? Math.sin(timeSec * 10.5) * 0.012 * speedFactor : Math.sin(timeSec * 2.0) * 0.008);
+    const totalCrouch = Math.min(1.25, sCrouch + landingImpact * 0.55 + airTuck * 0.45 + turnCompress);
 
     // Elevar ligeramente el pivote al cantear para que el esquí/tabla interior no se hunda bajo la pista
-    this.bodyPivot.position.y = Math.abs(roll) * 0.11;
+    this.bodyPivot.position.y = Math.abs(sRoll) * 0.11;
 
     if (this.riderMode === 'snowboard') {
       const sign = this.stance === 'regular' ? 1 : -1;
 
       // Inclinación lateral en cantos (toe-side / heel-side) y derrape fluido
-      this.bodyPivot.rotation.z = -roll * 0.88;
-      this.bodyPivot.rotation.y = skidAngle * 0.95;
-      this.snowboardGroup.rotation.z = -roll * 0.35;
+      this.bodyPivot.rotation.z = -sRoll * 0.88;
+      this.bodyPivot.rotation.y = sSkid * 0.95;
+      this.snowboardGroup.rotation.z = -sRoll * 0.35;
 
       // Rodillas flexionadas absorbiendo el terreno y los giros (más peso delante al iniciar giro)
-      const frontBias = steerInput * 0.08;
+      const frontBias = sSteer * 0.08;
       const kneeFlex = 0.18 + totalCrouch * 0.42;
       this.leftShin.rotation.x = 0.24 + kneeFlex + frontBias;
       this.rightShin.rotation.x = 0.24 + kneeFlex - frontBias;
@@ -557,38 +588,38 @@ export class SkierAvatar {
 
       // Cadera lateral con contra-rotación dinámica en curvas y mirada hacia la bajada
       this.hipsGroup.position.y = 0.80 - totalCrouch * 0.16 + microBounce;
-      this.hipsGroup.position.x = roll * 0.18;
-      this.hipsGroup.rotation.y = sign * 1.18 + steerInput * 0.22;
-      this.hipsGroup.rotation.z = roll * 0.24;
+      this.hipsGroup.position.x = sRoll * 0.18;
+      this.hipsGroup.rotation.y = sign * 1.18 + sSteer * 0.22;
+      this.hipsGroup.rotation.z = sRoll * 0.24;
 
-      this.torsoGroup.rotation.y = steerInput * 0.28;
+      this.torsoGroup.rotation.y = sSteer * 0.28;
       this.torsoGroup.rotation.x = 0.12 + totalCrouch * 0.30;
-      this.torsoGroup.rotation.z = roll * 0.18;
+      this.torsoGroup.rotation.z = sRoll * 0.18;
 
-      this.headGroup.rotation.y = -sign * 0.96 + steerInput * 0.20;
-      this.headGroup.rotation.z = roll * 0.32;
+      this.headGroup.rotation.y = -sign * 0.96 + sSteer * 0.20;
+      this.headGroup.rotation.z = sRoll * 0.32;
 
       // Brazos equilibrando sobre nose & tail con balanceo orgánico
-      const airSpread = isGrounded ? 0 : 0.45;
+      const airSpread = sAir * 0.45;
       const armSway = Math.sin(timeSec * 3.5) * 0.05 * speedFactor;
-      this.leftArm.rotation.x = 0.12 + totalCrouch * 0.18 + steerInput * 0.18 + armSway;
-      this.rightArm.rotation.x = 0.12 + totalCrouch * 0.18 - steerInput * 0.18 - armSway;
-      this.leftArm.rotation.z = -0.48 - airSpread - roll * 0.38;
-      this.rightArm.rotation.z = 0.48 + airSpread - roll * 0.38;
+      this.leftArm.rotation.x = 0.12 + totalCrouch * 0.18 + sSteer * 0.18 + armSway;
+      this.rightArm.rotation.x = 0.12 + totalCrouch * 0.18 - sSteer * 0.18 - armSway;
+      this.leftArm.rotation.z = -0.48 - airSpread - sRoll * 0.38;
+      this.rightArm.rotation.z = 0.48 + airSpread - sRoll * 0.38;
       return;
     }
 
     // MODO ESQUÍ: carving dinámico con angulación, bombeo en curva y esquís siempre sobre la nieve
-    this.bodyPivot.rotation.z = -roll * 0.78;
-    this.bodyPivot.rotation.y = skidAngle;
+    this.bodyPivot.rotation.z = -sRoll * 0.78;
+    this.bodyPivot.rotation.y = sSkid;
     this.skiGroupNodes.forEach((ski) => {
-      ski.rotation.z = -roll * 0.42;
+      ski.rotation.z = -sRoll * 0.42;
     });
 
     // Flexión asimétrica: la pierna interior del giro flexiona más mientras la exterior sostiene el canto
     const baseKnee = totalCrouch * 0.38 + speedFactor * 0.08;
-    const innerExtraLeft = roll > 0 ? roll * 0.44 : 0;
-    const innerExtraRight = roll < 0 ? -roll * 0.44 : 0;
+    const innerExtraLeft = sRoll > 0 ? sRoll * 0.44 : 0;
+    const innerExtraRight = sRoll < 0 ? -sRoll * 0.44 : 0;
 
     this.leftShin.rotation.x = 0.28 + baseKnee + innerExtraLeft;
     this.rightShin.rotation.x = 0.28 + baseKnee + innerExtraRight;
@@ -596,28 +627,28 @@ export class SkierAvatar {
     this.rightThigh.rotation.x = -0.45 - (baseKnee + innerExtraRight) * 1.42;
 
     // Desplazamiento lateral y angulación de cadera/torso hacia el interior de la curva
-    this.hipsGroup.position.y = 0.84 - totalCrouch * 0.17 - Math.abs(roll) * 0.05 + microBounce;
-    this.hipsGroup.position.x = roll * 0.22;
-    this.hipsGroup.rotation.z = roll * 0.38;
-    this.hipsGroup.rotation.y = -steerInput * 0.18;
+    this.hipsGroup.position.y = 0.84 - totalCrouch * 0.17 - Math.abs(sRoll) * 0.05 + microBounce;
+    this.hipsGroup.position.x = sRoll * 0.22;
+    this.hipsGroup.rotation.z = sRoll * 0.38;
+    this.hipsGroup.rotation.y = -sSteer * 0.18;
 
     this.torsoGroup.rotation.x = 0.18 + totalCrouch * 0.54;
-    this.torsoGroup.rotation.z = roll * 0.28;
-    this.torsoGroup.rotation.y = steerInput * 0.30;
+    this.torsoGroup.rotation.z = sRoll * 0.28;
+    this.torsoGroup.rotation.y = sSteer * 0.30;
 
-    this.headGroup.rotation.y = steerInput * 0.24;
-    this.headGroup.rotation.z = roll * 0.32;
+    this.headGroup.rotation.y = sSteer * 0.24;
+    this.headGroup.rotation.z = sRoll * 0.32;
 
     // Brazos y bastones: clavado de bastón sutil en giros, impulso en llano y apertura aérea
-    const pushSwing = isPushing ? Math.sin(timeSec * 8.5) * 0.48 : 0;
-    const airArms = isGrounded ? 0 : 0.46;
-    const leftTurnReach = steerInput > 0.15 ? 0.34 * steerInput : -0.10;
-    const rightTurnReach = steerInput < -0.15 ? 0.34 * -steerInput : -0.10;
-    this.leftArm.rotation.x = crouch * 0.35 + pushSwing + leftTurnReach;
-    this.rightArm.rotation.x = crouch * 0.35 + pushSwing + rightTurnReach;
-    this.leftArm.rotation.z = -crouch * 0.15 - 0.14 - airArms - roll * 0.32;
-    this.rightArm.rotation.z = crouch * 0.15 + 0.14 + airArms - roll * 0.32;
-    this.leftPoleGroup.rotation.x = 1.15 - (steerInput > 0.2 ? steerInput * 0.38 : 0);
-    this.rightPoleGroup.rotation.x = 1.15 - (steerInput < -0.2 ? -steerInput * 0.38 : 0);
+    const pushSwing = this.smoothPush * Math.sin(timeSec * 8.5) * 0.48;
+    const airArms = sAir * 0.46;
+    const leftTurnReach = sSteer > 0.12 ? 0.34 * sSteer : -0.10;
+    const rightTurnReach = sSteer < -0.12 ? 0.34 * -sSteer : -0.10;
+    this.leftArm.rotation.x = sCrouch * 0.35 + pushSwing + leftTurnReach;
+    this.rightArm.rotation.x = sCrouch * 0.35 + pushSwing + rightTurnReach;
+    this.leftArm.rotation.z = -sCrouch * 0.15 - 0.14 - airArms - sRoll * 0.32;
+    this.rightArm.rotation.z = sCrouch * 0.15 + 0.14 + airArms - sRoll * 0.32;
+    this.leftPoleGroup.rotation.x = 1.15 - (sSteer > 0.15 ? sSteer * 0.38 : 0);
+    this.rightPoleGroup.rotation.x = 1.15 - (sSteer < -0.15 ? -sSteer * 0.38 : 0);
   }
 }

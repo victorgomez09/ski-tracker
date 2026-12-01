@@ -18,6 +18,7 @@ export class PisteDecoration {
   private static readonly orangeCapMat = new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.3 });
   private static safetyNetMat: THREE.MeshStandardMaterial | null = null;
 
+  /** Genera y cachea el material del disco numerado reglamentario por número y color de pista. */
   private static getNumberedDiscMaterial(pisteNumber: string, colorHex: number): THREE.MeshStandardMaterial {
     const key = `${pisteNumber}_${colorHex}`;
     const cached = this.discMatCache.get(key);
@@ -56,6 +57,7 @@ export class PisteDecoration {
     return mat;
   }
 
+  /** Crea una baliza reglamentaria de borde de pista con disco numerado y puntera naranja. */
   public static createMarker(
     position: THREE.Vector3,
     direction: THREE.Vector3,
@@ -128,6 +130,7 @@ export class PisteDecoration {
   /**
    * Poste alpino de madera con lamas direccionales en intersecciones de pistas.
    */
+  /** Crea un poste señalizador multipista 3D para cruces e intersecciones. */
   public static createJunctionSignpost(
     position: THREE.Vector3,
     facingYaw: number,
@@ -194,6 +197,7 @@ export class PisteDecoration {
     return group;
   }
 
+  /** Crea un tramo de red de seguridad naranja entre postes para curvas pronunciadas. */
   public static createSafetyNetSection(
     startPos: THREE.Vector3,
     endPos: THREE.Vector3
@@ -252,6 +256,7 @@ export class PisteDecoration {
   /**
    * Cañón de nieve artificial alpino (turbina amarilla sobre torre metálica) en el borde de pista.
    */
+  /** Crea un cañón de nieve artificial orientado hacia el interior de la pista. */
   public static createSnowCannon(position: THREE.Vector3, inwardDir: THREE.Vector3): THREE.Group {
     const group = new THREE.Group();
     group.position.copy(position);

@@ -273,11 +273,13 @@ export class WeatherAtmosphere {
     return new THREE.CanvasTexture(canvas);
   }
 
+  /** Vincula el terreno activo para sincronizar dirección solar, color y sombreado lavanda. */
   public bindTerrain(terrain: ProceduralTerrain) {
     this.terrain = terrain;
     this.applyStateToScene(this.currentState);
   }
 
+  /** Indica si la iluminación nocturna está activa (usado para encender focos y ventanas de chalets). */
   public isNightActive(): boolean {
     return this.currentState.headlampIntensity > 0.25;
   }
@@ -286,6 +288,7 @@ export class WeatherAtmosphere {
    * Construye cañones de nieve artificial en cotas bajas/medias y torres de focos nocturnos
    * junto a las pistas principales de base (Fase 10.18).
    */
+  /** Genera cañones de nieve artificial y torres de focos nocturnos a lo largo de las pistas. */
   public rebuildSlopeInfrastructure(terrain: ProceduralTerrain, pistes: PisteBakingInput[]) {
     if (!this.infraGroup.parent) {
       this.scene.add(this.infraGroup);
@@ -455,11 +458,13 @@ export class WeatherAtmosphere {
     }
   }
 
+  /** Oculta partículas de nieve/lluvia cercanas en vista orbital aérea. */
   public setAerialView(enabled: boolean) {
     this.isAerialView = enabled;
     this.applyStateToScene(this.currentState);
   }
 
+  /** Ajusta el azimut solar en grados y actualiza la posición de la luz direccional y el cielo. */
   public setSunAngle(deg: number) {
     this.sunAngleDeg = deg;
     const elev = this.currentPreset === 'sunset' ? 11.0 : this.currentPreset === 'night' ? 35.0 : 22.5;
@@ -689,6 +694,7 @@ export class WeatherAtmosphere {
     }
   }
 
+  /** Activa o desactiva la transición automática aleatoria entre estados meteorológicos. */
   public setRandomDynamic(enabled: boolean) {
     this.randomActive = enabled;
     this.randomTimer = 0;
@@ -705,6 +711,7 @@ export class WeatherAtmosphere {
     this.randomInterval = 28 + Math.random() * 14;
   }
 
+  /** Cambia el preset climático objetivo (`sunny`, `snow`, `sunset`, `night`, etc.). */
   public setPreset(preset: WeatherPreset) {
     this.currentPreset = preset;
     this.targetState = this.buildPresetState(preset);
@@ -713,6 +720,7 @@ export class WeatherAtmosphere {
   /**
    * Adapta la escena 3D automáticamente al clima real y hora actual de la estación.
    */
+  /** Traduce los datos reales de Open-Meteo/backend al preset atmosférico correspondiente. */
   public applyLiveWeather(info: LiveWeatherInfo) {
     const hour = new Date().getHours();
     const isNight = hour < 7 || hour >= 21;
@@ -773,6 +781,7 @@ export class WeatherAtmosphere {
     return min + (((val - min) % size + size) % size);
   }
 
+  /** Interpola cielo, niebla, luces, precipitación y chorros de cañones en cada frame. */
   public update(dt: number, cameraPos: THREE.Vector3, skierPos?: THREE.Vector3, skierHeading = 0) {
     const clampedDt = Math.min(dt, 0.05);
 

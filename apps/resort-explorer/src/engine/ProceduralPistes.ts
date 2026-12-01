@@ -62,6 +62,7 @@ export class ProceduralPistes {
     this.buildPistesFromOSM(terrain, projection, pistes);
   }
 
+  /** Limpia las mallas y colisionadores actuales y reconstruye todas las pistas de una nueva estación. */
   public rebuild(terrain: ProceduralTerrain, projection: GeoProjection, pistes: OSMSkiPiste[]) {
     this.terrainRef = terrain;
     while (this.group.children.length > 0) {
@@ -153,11 +154,13 @@ export class ProceduralPistes {
       : null;
   }
 
+  /** Activa el resaltado de pistas para vista aérea/orbital. */
   public setAerialHighlight(enabled: boolean) {
     this.aerialHighlight = enabled;
     this.terrainRef.setAerialHighlight(enabled);
   }
 
+  /** Procesa las polilíneas OSM, hornea la máscara de pistas en el terreno y genera balizas y redes. */
   private buildPistesFromOSM(terrain: ProceduralTerrain, projection: GeoProjection, pistes: OSMSkiPiste[]) {
     this.centerlines = [];
     this.bakingInputs = [];
@@ -429,6 +432,7 @@ export class ProceduralPistes {
     }
   }
 
+  /** Construye los postes de balizas mediante un único InstancedMesh para optimizar draw calls. */
   private buildInstancedPoles(poles: PolePlacement[]) {
     if (poles.length === 0) return;
 
@@ -456,6 +460,7 @@ export class ProceduralPistes {
     this.group.add(poleInst);
   }
 
+  /** Fusiona todas las redes de seguridad naranjas en una sola malla BufferGeometry. */
   private buildMergedSafetyNets(netStrips: THREE.Vector3[][]) {
     if (netStrips.length === 0) return;
 

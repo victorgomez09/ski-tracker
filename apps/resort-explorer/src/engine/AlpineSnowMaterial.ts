@@ -2,6 +2,7 @@ import * as THREE from 'three';
 
 export const MAX_LIVE_TRACK_PTS = 64;
 
+/** Generador pseudoaleatorio determinista (Mulberry32) para colocar vegetación y detalles reproducibles. */
 export function createPRNG(seed: number): () => number {
   let s = seed >>> 0;
   return function () {
@@ -13,6 +14,7 @@ export function createPRNG(seed: number): () => number {
   };
 }
 
+/** Ruido Perlin 2D y FBM (Fractal Brownian Motion) para relieve alpino y rocas. */
 export class AlpineNoise {
   private perm: Uint8Array;
 
@@ -86,6 +88,7 @@ export function smoothstep(e0: number, e1: number, x: number): number {
 /**
  * Hornea un degradado de color por altura directamente en los vértices de una geometría.
  */
+/** Hornea un gradiente vertical de color por vértice sobre una BufferGeometry. */
 export function bakeColoredGeometry(
   geo: THREE.BufferGeometry,
   bottomHex: number,
@@ -122,6 +125,7 @@ let cachedOrangeNetTex: THREE.CanvasTexture | null = null;
 /**
  * Genera una textura procedural de malla de seguridad naranja (0 KB de assets).
  */
+/** Genera y cachea la textura de malla naranja para redes de seguridad. */
 export function getOrangeNetTexture(): THREE.CanvasTexture {
   if (cachedOrangeNetTex) return cachedOrangeNetTex;
 
@@ -191,6 +195,11 @@ export interface AlpineSnowUniforms {
  * - Campo continuo RGBA16F (uPisteField: lateral, cos(s), sin(s), halfW) con filtrado hardware:
  *   corduroy y surcos en cada pista siguiendo su direccion exacta sin zig-zags ni cortes.
  * - Trazada viva en vec4[64], destellos cristalinos y resaltado aereo sin z-fighting.
+ */
+/**
+ * Crea el material PBR personalizado de la nieve alpina (`onBeforeCompile`):
+ * proyecta pistas pisadas (`uPisteField`), surcos de corduroy, huellas vivas del jugador,
+ * rocas en pendiente y sombreado lavanda con destellos de nieve.
  */
 export function createAlpineSnowMaterial(
   snowUniforms: AlpineSnowUniforms,

@@ -83,18 +83,58 @@ export class ProceduralLifts {
     this.buildLiftsFromOSM(terrain, projection, lifts, includeBolaAntennas);
   }
 
+  /** Devuelve la lista de remontes montables por el jugador con sus curvas y callbacks de pose. */
   public getRideableLifts(): RideableLift[] {
     return this.rideableLifts;
   }
 
+  /** Devuelve el número total de remontes animados en la estación. */
+  public getAnimatedLiftCount(): number {
+    return this.animatedLifts.length;
+  }
+
+  /** Devuelve metadatos de los vehículos de subida de un remonte (para ubicar riders IA). */
+  public getLiftCarrierInfo(liftIdx: number): { isDrag: boolean; halfCount: number; activeRiderCarrier: number; name: string } | null {
+    const lift = this.animatedLifts[liftIdx];
+    if (!lift) return null;
+    const rideable = this.rideableLifts[liftIdx];
+    return {
+      isDrag: lift.isDrag,
+      halfCount: Math.floor(lift.count / 2),
+      activeRiderCarrier: lift.activeRiderCarrier,
+      name: rideable?.name || `Remonte ${liftIdx + 1}`,
+    };
+  }
+
+  /** Calcula la posición de asiento, orientación y balanceo de un vehículo (silla/percha) concreto. */
+  public getCarrierWorldPose(
+    liftIdx: number,
+    carrierIdx: number,
+    outSeatPos: THREE.Vector3
+  ): { yaw: number; sway: number; progress: number; isDrag: boolean } | null {
+    const lift = this.animatedLifts[liftIdx];
+    if (!lift || carrierIdx < 0 || carrierIdx >= lift.count) return null;
+    const pose = this.computeCarrierPose(lift, carrierIdx);
+    outSeatPos.copy(pose.seatPos);
+    return {
+      yaw: pose.yaw,
+      sway: pose.sway,
+      progress: pose.progress,
+      isDrag: pose.isDrag,
+    };
+  }
+
+  /** Devuelve los colisionadores circulares de las pilonas de todos los remontes. */
   public getPylonColliders(): LiftPylonCollider[] {
     return this.pylonColliders;
   }
 
+  /** Enciende o apaga las ventanas iluminadas de las casetas de embarque en modo noche. */
   public setNightMode(enabled: boolean) {
     this.nightWindowMat.emissiveIntensity = enabled ? 1.75 : 0;
   }
 
+  /** Limpia los remontes actuales y los reconstruye a partir de los trazados OSM de una estación. */
   public rebuild(terrain: ProceduralTerrain, projection: GeoProjection, lifts: OSMSkiLift[], includeBolaAntennas = false) {
     while (this.group.children.length > 0) {
       const child = this.group.children[0];
@@ -174,6 +214,7 @@ export class ProceduralLifts {
     };
   }
 
+  /** Avanza la posición de todas las sillas/perchas instanciadas y gira las poleas motrices. */
   public update(deltaTime: number) {
     this.elapsed += deltaTime;
 

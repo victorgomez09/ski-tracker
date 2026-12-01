@@ -173,15 +173,18 @@ const FALLBACK_RESORTS_CATALOG: ResortSummary[] = [
 export class ResortDataService {
   private static activeResort: ResortDataPayload | null = null;
 
+  /** Obtiene la URL base del backend Go (desde query string `?apiBaseUrl=` o fallback local). */
   public static getApiBaseUrl(): string {
     const params = new URLSearchParams(window.location.search);
     return params.get('apiBaseUrl') || 'http://localhost:8082';
   }
 
+  /** Devuelve los datos de la estación actualmente cargada o `null` si aún no se ha elegido ninguna. */
   public static getActiveResort(): ResortDataPayload | null {
     return this.activeResort;
   }
 
+  /** Guarda en memoria la estación activa seleccionada. */
   public static setActiveResort(data: ResortDataPayload) {
     this.activeResort = data;
   }
@@ -221,6 +224,7 @@ export class ResortDataService {
    * Obtiene la lista de estaciones desde el backend (/api/v1/resorts/bbox)
    * cubriendo la Península Ibérica y Andorra, con respaldo offline.
    */
+  /** Descarga el catálogo completo de estaciones del backend Go o devuelve el catálogo offline de respaldo. */
   public static async fetchResortsCatalog(): Promise<{ resorts: ResortSummary[]; isLive: boolean }> {
     const apiBaseUrl = this.getApiBaseUrl();
     try {
@@ -257,6 +261,7 @@ export class ResortDataService {
     return { resorts: FALLBACK_RESORTS_CATALOG, isLive: false };
   }
 
+  /** Descarga las pistas, remontes y POIs reales de una estación desde el backend Go. */
   public static async fetchFromBackend(idOrName = 'valdesqui'): Promise<ResortDataPayload | null> {
     const apiBaseUrl = this.getApiBaseUrl();
     try {
@@ -390,6 +395,7 @@ export class ResortDataService {
    * Genera un trazado procedural básico en caso de seleccionar una estación sin backend activo
    * y que no sea Valdesquí (que cuenta con su dataset OSM completo embebido).
    */
+  /** Genera pistas y un remonte de respaldo offline cuando el backend no está disponible. */
   public static buildOfflineResortFallback(summary: ResortSummary): ResortDataPayload {
     const lat = summary.latitude;
     const lon = summary.longitude;
@@ -469,6 +475,7 @@ export class ResortDataService {
    * Obtiene el clima en tiempo real y el parte de nieve desde el backend Go
    * (/api/v1/weather) con respaldo directo a Open-Meteo si el backend no responde.
    */
+  /** Consulta la meteorología en vivo y estado de la nieve (backend o Open-Meteo). */
   public static async fetchLiveWeather(
     resortId: string,
     lat: number,

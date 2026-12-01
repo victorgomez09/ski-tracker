@@ -152,6 +152,7 @@ export class ProceduralTerrain {
     return tex;
   }
 
+  /** Carga una rejilla DEM externa y ajusta el relieve vertical del terreno. */
   public loadDEMGrid(grid: Float32Array, resolution: number, minAlt = 1860, maxAlt = 2280) {
     this.demGrid = grid;
     this.demResolution = resolution;
@@ -164,6 +165,7 @@ export class ProceduralTerrain {
     geometry.computeVertexNormals();
   }
 
+  /** Reconstruye la malla del terreno 1:1 para una estación usando DEM real (AWS/BD) o relieve sintético. */
   public rebuildFromResort(projection: GeoProjection, data: ResortDataPayload, awsDem: TerrariumDEM | null = null) {
     this.demGrid = null;
     this.awsDem = awsDem;
@@ -259,6 +261,7 @@ export class ProceduralTerrain {
    * - uPisteData: R = mascara pisada, GB = tangente 2D suavizada y dilatada, A = surcos continuos 2x2 SSAA.
    * - uPisteColor: RGB = color de dificultad oficial, A = factor de borde para Vista Aerea.
    */
+  /** Hornea en texturas GPU (`uPisteField`, `uPisteData`, `uPisteColor`) las pistas, direcciones de surcos y colores. */
   public bakePisteData(pistes: PisteBakingInput[]) {
     const texSize = 2048;
     this.pisteTexSize = texSize;
@@ -593,6 +596,7 @@ export class ProceduralTerrain {
     this.snowUniforms.uPisteColor.value = this.pisteColorTex;
   }
 
+  /** Devuelve la intensidad de pista [0..1] en coordenadas locales (x, z) para evitar colocar árboles dentro. */
   public samplePisteMaskAt(x: number, z: number): number {
     const ix = Math.floor(((x + this.width * 0.5) / this.width) * this.pisteTexSize);
     const iz = Math.floor(((z + this.depth * 0.5) / this.depth) * this.pisteTexSize);
@@ -600,6 +604,7 @@ export class ProceduralTerrain {
     return this.pisteMaskFloat[iz * this.pisteTexSize + ix];
   }
 
+  /** Limpia las huellas vivas grabadas en el terreno (al cambiar de estación). */
   public resetLiveTracks() {
     this.liveTrackPts = [];
     this.lastLiveX = 99999;
@@ -608,6 +613,7 @@ export class ProceduralTerrain {
     this.snowUniforms.uLiveBounds.value.set(99999, 99999, -99999, -99999);
   }
 
+  /** Corta la continuidad del trazo vivo en el terreno (saltos, telesillas o teletransporte). */
   public breakLiveTrack() {
     this.lastLiveX = 99999;
     this.lastLiveZ = 99999;
@@ -648,6 +654,7 @@ export class ProceduralTerrain {
     this.snowUniforms.uLiveBounds.value.set(minX, minZ, maxX, maxZ);
   }
 
+  /** Registra un nuevo punto de huella viva del jugador en el buffer circular del shader. */
   public pushLiveTrackPoint(x: number, z: number, heading: number, steerInput: number) {
     const dist = Math.hypot(x - this.lastLiveX, z - this.lastLiveZ);
     if (dist < 0.85) return;
@@ -736,6 +743,7 @@ export class ProceduralTerrain {
     geometry.computeBoundingSphere();
   }
 
+  /** Calcula la normal unitaria del terreno en (x, z) por diferencias finitas. */
   public getNormalAt(x: number, z: number, out = new THREE.Vector3()): THREE.Vector3 {
     const e = 3.5;
     const hL = this.getElevationAt(x - e, z);
@@ -745,6 +753,7 @@ export class ProceduralTerrain {
     return out.set(hL - hR, 2.0 * e, hD - hU).normalize();
   }
 
+  /** Devuelve la elevación exacta interpolada del terreno en (x, z) en metros locales. */
   public getElevationAt(x: number, z: number): number {
     if (this.awsDem && this.activeProjection) {
       const [lon, lat] = this.activeProjection.unproject(x, z);
@@ -786,6 +795,7 @@ export class ProceduralTerrain {
     return this.calculateElevation(x, z);
   }
 
+  /** Devuelve la altura exacta interpolada sobre los triángulos de la malla deformada (evita flotar o hundirse). */
   public getMeshElevationAt(x: number, z: number): number {
     const pos = this.mesh?.geometry?.attributes?.position;
     if (!pos) return this.getElevationAt(x, z);

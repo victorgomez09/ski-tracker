@@ -52,6 +52,7 @@ export class SkiTracksTrail {
     this.lastPos.set(0, -999, 0);
   }
 
+  /** Añade un nuevo segmento de huella paralela (esquí) o ancha (snowboard) si el rider está en tierra. */
   public addPoint(
     pos: THREE.Vector3,
     heading: number,

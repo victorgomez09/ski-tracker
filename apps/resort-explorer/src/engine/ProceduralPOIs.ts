@@ -35,10 +35,12 @@ export class ProceduralPOIs {
     this.buildPOIs(terrain, projection, pois, baseAnchor);
   }
 
+  /** Activa o apaga la iluminación cálida de las ventanas de refugios y edificios base en modo noche. */
   public setNightMode(enabled: boolean) {
     this.windowMat.emissiveIntensity = enabled ? 1.65 : 0;
   }
 
+  /** Limpia las mallas actuales de POIs y reconstruye los edificios sobre el nuevo terreno. */
   public rebuild(
     terrain: ProceduralTerrain,
     projection: GeoProjection,
@@ -65,6 +67,7 @@ export class ProceduralPOIs {
     this.buildPOIs(terrain, projection, pois, baseAnchor);
   }
 
+  /** Fusiona geometrías de edificios de POIs y del núcleo base para renderizarlos en mínimas llamadas. */
   private buildPOIs(
     terrain: ProceduralTerrain,
     projection: GeoProjection,
@@ -166,6 +169,7 @@ export class ProceduralPOIs {
     this.group.add(mesh);
   }
 
+  /** Añade el conjunto de chalets y servicios en la cota base junto al remonte principal. */
   private appendBaseCluster(
     terrain: ProceduralTerrain,
     bx: number,

@@ -4,6 +4,7 @@ import { GeoProjection } from './GeoProjection.js';
 import { OSMSkiPiste } from './ResortDataService.js';
 import { SkierAvatar } from './SkierAvatar.js';
 import { SnowParticles } from './SnowParticles.js';
+import type { ProceduralLifts } from './ProceduralLifts.js';
 
 export interface DynamicTrafficCollider {
   x: number;
@@ -12,6 +13,7 @@ export interface DynamicTrafficCollider {
   kind: 'skier_ai' | 'snowcat';
 }
 
+/** Esquiador/snowboarder IA que recorre una pista con carving y suavizado exponencial. */
 interface AISkierAgent {
   avatar: SkierAvatar;
   curve: THREE.CatmullRomCurve3;
@@ -20,8 +22,21 @@ interface AISkierAgent {
   carvePhase: number;
   carveFreq: number;
   carveWidth: number;
+  hasInit: boolean;
+  smoothedPos: THREE.Vector3;
+  smoothedQuat: THREE.Quaternion;
 }
 
+/** Rider IA sentado en un telesilla o arrastrado por un telesquí. */
+interface AILiftRider {
+  avatar: SkierAvatar;
+  liftIdx: number;
+  carrierIdx: number;
+  seatOffsetX: number;
+  isDrag: boolean;
+}
+
+/** Máquina pisanieves que patrulla pistas largas y refresca la nieve pisada (`groomArea`). */
 interface SnowcatAgent {
   mesh: THREE.Group;
   beacon: THREE.Mesh;
@@ -32,31 +47,54 @@ interface SnowcatAgent {
 
 /**
  * Tráfico vivo en la montaña:
- * - Hasta 20 riders IA articulados (esquiadores y snowboarders) descendiendo por pistas reales
- *   con giros de carving, flexión de rodillas, contra-rotación y estelas de nieve.
+ * - Hasta 48 riders IA articulados (esquiadores y snowboarders) descendiendo por pistas reales
+ *   con movimiento suavizado, giros de carving, flexión de rodillas, contra-rotación y estelas de nieve.
+ * - Hasta 24 riders IA subiendo en los telesillas y telesquís (incluyendo asientos contiguos al jugador).
  * - 2-3 Máquinas pisanieves patrullando las pistas principales con faros, rotativo ámbar y estela de fresado.
  */
 export class MountainTraffic {
   public group: THREE.Group = new THREE.Group();
   private terrain: ProceduralTerrain;
+  private lifts?: ProceduralLifts;
   private aiSkiers: AISkierAgent[] = [];
+  private aiLiftRiders: AILiftRider[] = [];
   private snowcats: SnowcatAgent[] = [];
   private particles: SnowParticles;
   private elapsed = 0;
 
-  constructor(terrain: ProceduralTerrain, projection: GeoProjection, pistes: OSMSkiPiste[]) {
+  private readonly tmpSeatPos = new THREE.Vector3();
+  private readonly tmpTargetPos = new THREE.Vector3();
+  private readonly tmpTargetQuat = new THREE.Quaternion();
+  private readonly tmpTargetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+
+  constructor(
+    terrain: ProceduralTerrain,
+    projection: GeoProjection,
+    pistes: OSMSkiPiste[],
+    lifts?: ProceduralLifts
+  ) {
     this.terrain = terrain;
+    this.lifts = lifts;
     this.particles = new SnowParticles();
     this.group.add(this.particles.points);
     this.buildTraffic(terrain, projection, pistes);
   }
 
-  public rebuild(terrain: ProceduralTerrain, projection: GeoProjection, pistes: OSMSkiPiste[]) {
+  public rebuild(
+    terrain: ProceduralTerrain,
+    projection: GeoProjection,
+    pistes: OSMSkiPiste[],
+    lifts?: ProceduralLifts
+  ) {
     this.terrain = terrain;
+    if (lifts !== undefined) {
+      this.lifts = lifts;
+    }
     while (this.group.children.length > 0) {
       this.group.remove(this.group.children[0]);
     }
     this.aiSkiers = [];
+    this.aiLiftRiders = [];
     this.snowcats = [];
     this.group.add(this.particles.points);
     this.buildTraffic(terrain, projection, pistes);
@@ -77,7 +115,6 @@ export class MountainTraffic {
 
       const isClosedPolygon = pts[0].distanceTo(pts[pts.length - 1]) < 6.0;
       if (isClosedPolygon) {
-        // Para áreas poligonales OSM, extraer eje de descenso entre el punto más alto y el más bajo
         let highest = pts[0];
         let lowest = pts[0];
         for (const p of pts) {
@@ -92,7 +129,6 @@ export class MountainTraffic {
         return;
       }
 
-      // Orientar siempre cuesta abajo (del punto más alto al más bajo)
       if (pts[0].y < pts[pts.length - 1].y) {
         pts.reverse();
       }
@@ -100,48 +136,88 @@ export class MountainTraffic {
     });
 
     const curvesToUse = validCurves.length > 0 ? validCurves : fallbackPolygonCurves;
-    if (curvesToUse.length === 0) return;
+    const jacketColors = [0x0284c7, 0xf59e0b, 0x10b981, 0x8b5cf6, 0xec4899, 0xef4444, 0x06b6d4, 0xe11d48];
 
-    // 1. Riders IA articulados en pistas (70% esquí, 30% snowboard)
-    const jacketColors = [0x0284c7, 0xf59e0b, 0x10b981, 0x8b5cf6, 0xec4899, 0xef4444, 0x06b6d4];
-    const skierCount = Math.min(20, Math.max(6, curvesToUse.length));
+    if (curvesToUse.length > 0) {
+      // 1. Riders IA articulados en pistas (hasta 36 riders, sombras en los 12 principales para mantener 60 FPS)
+      const skierCount = Math.min(36, Math.max(14, curvesToUse.length * 2));
 
-    for (let i = 0; i < skierCount; i++) {
-      const curve = curvesToUse[(i * 3) % curvesToUse.length];
-      const color = jacketColors[i % jacketColors.length];
-      const avatar = new SkierAvatar(color);
-      if (i % 3 === 1) {
-        avatar.setRiderMode('snowboard', i % 2 === 0 ? 'regular' : 'goofy');
+      for (let i = 0; i < skierCount; i++) {
+        const curve = curvesToUse[(i * 3) % curvesToUse.length];
+        const color = jacketColors[i % jacketColors.length];
+        const avatar = new SkierAvatar(color);
+        if (i % 3 === 1) {
+          avatar.setRiderMode('snowboard', i % 2 === 0 ? 'regular' : 'goofy');
+        }
+        if (i < 12) {
+          avatar.group.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
+          });
+        }
+        this.group.add(avatar.group);
+
+        this.aiSkiers.push({
+          avatar,
+          curve,
+          progress: Math.random(),
+          speed: 0.013 + Math.random() * 0.018,
+          carvePhase: Math.random() * Math.PI * 2,
+          carveFreq: 1.6 + Math.random() * 1.0,
+          carveWidth: 2.6 + Math.random() * 2.8,
+          hasInit: false,
+          smoothedPos: new THREE.Vector3(),
+          smoothedQuat: new THREE.Quaternion(),
+        });
       }
-      avatar.group.traverse((obj) => {
-        if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
-      });
-      this.group.add(avatar.group);
 
-      this.aiSkiers.push({
-        avatar,
-        curve,
-        progress: Math.random(),
-        speed: 0.014 + Math.random() * 0.020,
-        carvePhase: Math.random() * Math.PI * 2,
-        carveFreq: 1.8 + Math.random() * 1.1,
-        carveWidth: 2.8 + Math.random() * 2.8,
-      });
+      // 2. Máquinas pisanieves en las pistas más largas
+      const sortedCurves = [...curvesToUse].sort((a, b) => b.getLength() - a.getLength());
+      const catCount = Math.min(3, sortedCurves.length);
+      for (let c = 0; c < catCount; c++) {
+        const { mesh, beacon } = this.createSnowcatMesh();
+        this.group.add(mesh);
+        this.snowcats.push({
+          mesh,
+          beacon,
+          curve: sortedCurves[c],
+          progress: c * 0.32 + 0.08,
+          direction: c % 2 === 0 ? 1 : -1,
+        });
+      }
     }
 
-    // 2. Máquinas pisanieves en las pistas más largas
-    const sortedCurves = [...curvesToUse].sort((a, b) => b.getLength() - a.getLength());
-    const catCount = Math.min(3, sortedCurves.length);
-    for (let c = 0; c < catCount; c++) {
-      const { mesh, beacon } = this.createSnowcatMesh();
-      this.group.add(mesh);
-      this.snowcats.push({
-        mesh,
-        beacon,
-        curve: sortedCurves[c],
-        progress: c * 0.32 + 0.08,
-        direction: c % 2 === 0 ? 1 : -1,
-      });
+    // 3. Riders IA subiendo en telesillas y telesquís (sin castShadow para no penalizar FPS)
+    if (this.lifts) {
+      const liftCount = this.lifts.getAnimatedLiftCount();
+      let liftRiderSeq = 0;
+      const maxLiftRiders = 42;
+
+      for (let lIdx = 0; lIdx < liftCount && liftRiderSeq < maxLiftRiders; lIdx++) {
+        const info = this.lifts.getLiftCarrierInfo(lIdx);
+        if (!info || info.halfCount <= 0) continue;
+
+        const slotsPerLift = Math.min(info.isDrag ? 3 : 6, info.halfCount);
+        for (let s = 0; s < slotsPerLift && liftRiderSeq < maxLiftRiders; s++) {
+          const carrierIdx = Math.floor((s / slotsPerLift) * info.halfCount);
+          const seatOffsetX = info.isDrag ? 0 : s % 2 === 0 ? -0.52 : 0.52;
+
+          const color = jacketColors[(liftRiderSeq + 2) % jacketColors.length];
+          const avatar = new SkierAvatar(color);
+          if (liftRiderSeq % 4 === 1) {
+            avatar.setRiderMode('snowboard', liftRiderSeq % 2 === 0 ? 'regular' : 'goofy');
+          }
+          this.group.add(avatar.group);
+
+          this.aiLiftRiders.push({
+            avatar,
+            liftIdx: lIdx,
+            carrierIdx,
+            seatOffsetX,
+            isDrag: info.isDrag,
+          });
+          liftRiderSeq++;
+        }
+      }
     }
   }
 
@@ -204,10 +280,17 @@ export class MountainTraffic {
     this.elapsed += clampedDt;
 
     const up = new THREE.Vector3(0, 1, 0);
+    const posLerp = 1 - Math.exp(-12 * clampedDt);
+    const rotSlerp = 1 - Math.exp(-8.5 * clampedDt);
 
-    // Animar riders IA con slalom articulado y estela de nieve
+    // 1. Animar riders IA con slalom suavizado y estela de nieve
     this.aiSkiers.forEach((agent, idx) => {
+      const prevProgress = agent.progress;
       agent.progress = (agent.progress + agent.speed * clampedDt) % 1.0;
+      if (agent.progress < prevProgress) {
+        agent.hasInit = false;
+      }
+
       const pt = agent.curve.getPointAt(agent.progress);
       const tangent = agent.curve.getTangentAt(agent.progress);
       const flatForward = new THREE.Vector3(tangent.x, 0, tangent.z).normalize();
@@ -217,14 +300,26 @@ export class MountainTraffic {
       const carveOffset = Math.sin(phase) * agent.carveWidth;
       const carveSlope = Math.cos(phase);
 
-      const pos = pt.clone().addScaledVector(right, carveOffset);
-      pos.y = this.terrain.getMeshElevationAt(pos.x, pos.z) + 0.02;
-      agent.avatar.group.position.copy(pos);
+      this.tmpTargetPos.copy(pt).addScaledVector(right, carveOffset);
+      this.tmpTargetPos.y = this.terrain.getMeshElevationAt(this.tmpTargetPos.x, this.tmpTargetPos.z) + 0.02;
 
       const steer = carveSlope * 0.85;
       const yaw = Math.atan2(flatForward.x, flatForward.z) + carveSlope * 0.36;
       const slopePitch = -Math.asin(Math.max(-0.6, Math.min(0.6, tangent.y)));
-      agent.avatar.group.rotation.set(slopePitch, yaw, 0, 'YXZ');
+      this.tmpTargetEuler.set(slopePitch, yaw, 0, 'YXZ');
+      this.tmpTargetQuat.setFromEuler(this.tmpTargetEuler);
+
+      if (!agent.hasInit) {
+        agent.smoothedPos.copy(this.tmpTargetPos);
+        agent.smoothedQuat.copy(this.tmpTargetQuat);
+        agent.hasInit = true;
+      } else {
+        agent.smoothedPos.lerp(this.tmpTargetPos, posLerp);
+        agent.smoothedQuat.slerp(this.tmpTargetQuat, rotSlerp);
+      }
+
+      agent.avatar.group.position.copy(agent.smoothedPos);
+      agent.avatar.group.quaternion.copy(agent.smoothedQuat);
 
       const roll = -carveSlope * 0.42;
       agent.avatar.updatePose({
@@ -236,17 +331,44 @@ export class MountainTraffic {
         isGrounded: true,
         landingImpact: 0,
         isPushing: false,
-        timeSec: this.elapsed + idx,
+        timeSec: this.elapsed + idx * 0.37,
       });
 
-      // Emitir sutil spray de nieve en el ápice de cada giro
-      if (Math.abs(carveSlope) > 0.72 && Math.random() < 0.35) {
+      if (Math.abs(carveSlope) > 0.72 && Math.random() < 0.32) {
         const sprayDir = right.clone().multiplyScalar(carveSlope > 0 ? -1 : 1);
-        this.particles.emit(pos, sprayDir, 0.55, 1);
+        this.particles.emit(agent.smoothedPos, sprayDir, 0.55, 1);
       }
     });
 
-    // Animar pisanieves ida y vuelta con estela de fresado
+    // 2. Animar riders IA en telesillas y telesquís (suben junto al jugador)
+    if (this.lifts) {
+      for (let i = 0; i < this.aiLiftRiders.length; i++) {
+        const rider = this.aiLiftRiders[i];
+        const info = this.lifts.getLiftCarrierInfo(rider.liftIdx);
+        if (!info) continue;
+
+        // Si el jugador va en un telesquí en esa percha, ocultar IA en esa percha para no solaparse
+        if (rider.isDrag && info.activeRiderCarrier === rider.carrierIdx) {
+          rider.avatar.group.visible = false;
+          continue;
+        }
+        rider.avatar.group.visible = true;
+
+        const pose = this.lifts.getCarrierWorldPose(rider.liftIdx, rider.carrierIdx, this.tmpSeatPos);
+        if (!pose) continue;
+
+        if (!pose.isDrag && rider.seatOffsetX !== 0) {
+          this.tmpSeatPos.x += Math.cos(pose.yaw) * rider.seatOffsetX;
+          this.tmpSeatPos.z -= Math.sin(pose.yaw) * rider.seatOffsetX;
+        }
+
+        rider.avatar.group.position.copy(this.tmpSeatPos);
+        rider.avatar.group.rotation.set(pose.sway, pose.yaw, pose.sway * 0.4, 'YXZ');
+        rider.avatar.updateLiftPose(pose.isDrag ? 'drag' : 'chair', this.elapsed + i * 0.8);
+      }
+    }
+
+    // 3. Animar pisanieves ida y vuelta con estela de fresado
     const blinkOn = Math.sin(this.elapsed * 10) > 0;
     this.snowcats.forEach((cat) => {
       cat.progress += cat.direction * 0.004 * clampedDt;

@@ -45,6 +45,7 @@ export class SnowParticles {
     this.points.frustumCulled = false;
   }
 
+  /** Crea una textura circular suave radial para cada partícula de nieve en polvo. */
   private createSoftSnowTexture(): THREE.CanvasTexture {
     const canvas = document.createElement('canvas');
     canvas.width = 32;
@@ -59,6 +60,7 @@ export class SnowParticles {
     return new THREE.CanvasTexture(canvas);
   }
 
+  /** Emite una ráfaga de partículas laterales desde los esquís/tabla según la intensidad del giro. */
   public emit(origin: THREE.Vector3, lateralDir: THREE.Vector3, intensity: number, count: number) {
     for (let i = 0; i < count; i++) {
       const p = this.particles[this.cursor];
@@ -78,6 +80,7 @@ export class SnowParticles {
     }
   }
 
+  /** Integra gravedad y posición de las partículas activas en cada frame. */
   public update(dt: number) {
     for (let i = 0; i < this.maxParticles; i++) {
       const p = this.particles[i];

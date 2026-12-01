@@ -85,6 +85,7 @@ export class GraphicsSettings {
     this.config = this.loadInitialConfig();
   }
 
+  /** Detecta automáticamente un preset inicial razonable según dispositivo y núcleos de CPU. */
   private detectDefaultPreset(): QualityPreset {
     const isMobile = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth < 768;
     const cores = navigator.hardwareConcurrency || 4;
@@ -94,6 +95,7 @@ export class GraphicsSettings {
     return cores >= 8 ? 'high' : 'medium';
   }
 
+  /** Carga la configuración guardada en localStorage o usa el preset detectado por defecto. */
   private loadInitialConfig(): GraphicsConfig {
     try {
       const raw = localStorage.getItem(STORAGE_KEY);
@@ -114,22 +116,26 @@ export class GraphicsSettings {
     return { ...PRESET_MAP[this.detectDefaultPreset()] };
   }
 
+  /** Devuelve una copia inmutable de la configuración gráfica actual. */
   public getConfig(): GraphicsConfig {
     return { ...this.config };
   }
 
+  /** Aplica un preset completo (`low` | `medium` | `high` | `ultra`) y lo guarda. */
   public applyPreset(preset: QualityPreset): GraphicsConfig {
     this.config = { ...PRESET_MAP[preset] };
     this.save();
     return this.getConfig();
   }
 
+  /** Actualiza parcialmente opciones individuales (sombras, distancia, modo rider, etc.) y guarda. */
   public updatePartial(partial: Partial<GraphicsConfig>): GraphicsConfig {
     this.config = { ...this.config, ...partial };
     this.save();
     return this.getConfig();
   }
 
+  /** Persiste la configuración actual en localStorage de forma segura. */
   private save() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(this.config));

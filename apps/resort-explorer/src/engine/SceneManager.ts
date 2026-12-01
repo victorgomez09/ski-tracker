@@ -15,6 +15,7 @@ import { DynamicTrafficCollider, MountainTraffic } from './MountainTraffic.js';
 import { GraphicsConfig, GraphicsSettings, QualityPreset } from './GraphicsSettings.js';
 import { MultiplayerManager, MultiplayerSessionConfig, PeerSummary } from './MultiplayerManager.js';
 
+/** Parámetros configurables del shader alpino y atmósfera (guardados en localStorage). */
 export interface ShaderPreset {
   sunAngle: number;
   lavenderStrength: number;
@@ -53,6 +54,7 @@ export function saveShaderPreset(preset: ShaderPreset) {
   }
 }
 
+/** Instantánea de estado que SceneManager emite a React (~16 Hz) para pintar el HUD sin tocar el DOM. */
 export interface HudSnapshot {
   isReady: boolean;
   resortId: string;
@@ -85,6 +87,12 @@ export interface HudSnapshot {
   controlsHint: string;
 }
 
+/**
+ * Orquestador principal del motor 3D Three.js:
+ * - Gestiona WebGLRenderer, escena, cámara, iluminación y bucle principal (`animate`).
+ * - Construye y reconstruye terreno, pistas, remontes, vegetación, POIs, clima y tráfico IA.
+ * - Mantiene desacoplada la UI React emitiendo `HudSnapshot` mediante `onHudChange`.
+ */
 export class SceneManager {
   private canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
@@ -259,6 +267,7 @@ export class SceneManager {
     this.weather = new WeatherAtmosphere(this.scene, hemiLight, this.sunLight, bounceSnowLight);
   }
 
+  /** Inicializa todos los sistemas 3D de la montaña una vez seleccionada una estación. */
   private initWorld(resortData: ResortDataPayload) {
 
     this.terrain = new ProceduralTerrain(2600, 2600, 340);
@@ -282,7 +291,7 @@ export class SceneManager {
     });
     this.scene.add(this.pois.group);
 
-    this.traffic = new MountainTraffic(this.terrain, this.projection, resortData.pistes);
+    this.traffic = new MountainTraffic(this.terrain, this.projection, resortData.pistes, this.lifts);
     this.scene.add(this.traffic.group);
 
     // Aplicar perfil gráfico inicial detectado según dispositivo + preset de shader guardado (10.18)
@@ -346,6 +355,10 @@ export class SceneManager {
     this.onHudChange?.({ ...this.hudSnapshot });
   }
 
+  /**
+   * Carga una nueva estación (o la inicial si `this.terrain` aún no existía):
+   * calcula bounds, descarga el DEM real y reconstruye pistas, remontes, vegetación y clima.
+   */
   public async applyResortData(data: ResortDataPayload) {
     ResortDataService.setActiveResort(data);
     this.activeResortId = data.id;
@@ -399,7 +412,7 @@ export class SceneManager {
       });
     }
     if (this.traffic && data.pistes) {
-      this.traffic.rebuild(this.terrain, this.projection, data.pistes);
+      this.traffic.rebuild(this.terrain, this.projection, data.pistes, this.lifts);
     }
     this.terrain?.resetLiveTracks();
     if (this.vegetation && this.terrain) {

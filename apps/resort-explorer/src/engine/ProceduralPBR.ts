@@ -8,6 +8,7 @@ export class ProceduralPBR {
   private static fabricRoughness: THREE.CanvasTexture | null = null;
   private static snowNormal: THREE.CanvasTexture | null = null;
 
+  /** Genera y cachea una textura de rugosidad tipo tejido técnico para chaquetas y pantalones. */
   public static getFabricRoughnessMap(): THREE.CanvasTexture {
     if (this.fabricRoughness) return this.fabricRoughness;
 
@@ -39,6 +40,7 @@ export class ProceduralPBR {
     return tex;
   }
 
+  /** Genera y cachea un mapa de normales granular para dar micro-relieve a la nieve. */
   public static getSnowNormalMap(): THREE.CanvasTexture {
     if (this.snowNormal) return this.snowNormal;
 

@@ -15,9 +15,13 @@ export interface ResortConfig {
   bounds?: [number, number, number, number]; // [minLng, minLat, maxLng, maxLat]
 }
 
+/**
+ * Puente de comunicación bidireccional entre el explorador 3D y la app móvil (React Native WebView / iframe).
+ */
 export class Bridge {
   private static listeners: Map<string, Array<(payload: any) => void>> = new Map();
 
+  /** Inicializa los listeners de mensajes entrantes y notifica `EXPLORER_READY` al contenedor nativo. */
   public static init(onConfigReceived?: (config: ResortConfig) => void) {
     // 1. Escuchar mensajes desde window / document / WebView
     const handleMessage = (event: MessageEvent) => {
@@ -58,6 +62,7 @@ export class Bridge {
     this.sendToNative('EXPLORER_READY', { timestamp: Date.now() });
   }
 
+  /** Registra un callback para un tipo de mensaje concreto enviado desde la app nativa. */
   public static on<T = any>(type: string, callback: (payload: T) => void) {
     if (!this.listeners.has(type)) {
       this.listeners.set(type, []);
@@ -65,6 +70,7 @@ export class Bridge {
     this.listeners.get(type)!.push(callback);
   }
 
+  /** Envía un mensaje JSON serializado hacia React Native WebView o el frame padre. */
   public static sendToNative<T = any>(type: string, payload: T) {
     const message: BridgeMessage<T> = { type, payload };
     const serialized = JSON.stringify(message);

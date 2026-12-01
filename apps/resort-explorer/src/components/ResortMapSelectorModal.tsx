@@ -16,6 +16,10 @@ export interface ResortMapSelectorModalProps {
   onSelect: (data: ResortDataPayload) => void | Promise<void>;
 }
 
+/**
+ * Selector de estaciones a pantalla completa con buscador lateral y mapa interactivo Leaflet.
+ * Se muestra al arrancar cuando no se recibe ?resortId= en la URL (con canClose=false hasta elegir una).
+ */
 export const ResortMapSelectorModal: React.FC<ResortMapSelectorModalProps> = ({
   open,
   canClose,

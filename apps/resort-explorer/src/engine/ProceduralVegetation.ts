@@ -74,10 +74,12 @@ export class ProceduralVegetation {
     this.populateAll(terrain);
   }
 
+  /** Regenera toda la vegetación (pinos, piornos y rocas) adaptada al terreno activo. */
   public rebuild(terrain: ProceduralTerrain) {
     this.populateAll(terrain);
   }
 
+  /** Activa o desactiva el modo wireframe en los materiales de vegetación. */
   public setWireframe(enabled: boolean) {
     this.vegMaterial.wireframe = enabled;
   }
@@ -95,6 +97,7 @@ export class ProceduralVegetation {
     this.rocksMesh.count = safeRocks;
   }
 
+  /** Devuelve los colisionadores circulares activos de árboles y rocas visibles según el LOD. */
   public getColliders(): StaticObstacleCollider[] {
     const tCount = this.activeTreeLimit > 0 ? Math.min(this.activeTreeLimit, this.treeColliders.length) : this.treeColliders.length;
     const rCount = this.activeRockLimit > 0 ? Math.min(this.activeRockLimit, this.rockColliders.length) : this.rockColliders.length;
@@ -104,6 +107,7 @@ export class ProceduralVegetation {
     ];
   }
 
+  /** Construye la geometría fusionada de un pino nevado con tronco y tres copas cónicas. */
   private createSnowyPineGeometry(): THREE.BufferGeometry {
     const parts: THREE.BufferGeometry[] = [];
 
@@ -130,6 +134,7 @@ export class ProceduralVegetation {
     return merged;
   }
 
+  /** Distribuye árboles, matorrales de altura y rocas evitando pistas pisadas mediante la máscara del terreno. */
   private populateAll(terrain: ProceduralTerrain) {
     this.treeColliders = [];
     this.rockColliders = [];

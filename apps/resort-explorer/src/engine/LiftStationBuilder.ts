@@ -7,6 +7,7 @@ import * as THREE from 'three';
  *   totalmente despejada del paso de las sillas y el cable.
  */
 export class LiftStationBuilder {
+  /** Construye una estación terminal (mástil, polea motriz bullwheel, marquesina y caseta). */
   public static createTerminalStation(position: THREE.Vector3, direction: THREE.Vector3, isChairLift = true): THREE.Group {
     const station = new THREE.Group();
     station.position.copy(position);
@@ -114,6 +115,7 @@ export class LiftStationBuilder {
    * Silla de telesilla individual cuatriplaza, simétrica y centrada en X = 0.
    * Color rojo alpino vivo en respaldo/asiento para destacar sobre la nieve.
    */
+  /** Construye el modelo 3D de una silla de telesilla cuádruple con barra de seguridad. */
   public static createChairMesh(riderColors: number[] = []): THREE.Group {
     const chair = new THREE.Group();
 
@@ -175,6 +177,7 @@ export class LiftStationBuilder {
   /**
    * Cabina panorámica de telecabina (Gondola) cerrada con cristales tintados.
    */
+  /** Construye el modelo 3D de una cabina de telecabina acristalada. */
   public static createGondolaMesh(accentColor = 0xdc2626): THREE.Group {
     const cabin = new THREE.Group();
     const frameMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.8, roughness: 0.3 });
@@ -212,6 +215,7 @@ export class LiftStationBuilder {
   /**
    * Percha de telesquí (T-Bar / Platter).
    */
+  /** Construye el modelo 3D de una percha/arrastre para telesquís. */
   public static createTBarMesh(): THREE.Group {
     const tbar = new THREE.Group();
     const metalMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.8, roughness: 0.3 });

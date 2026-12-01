@@ -78,6 +78,7 @@ export class TerrainTileLoader {
     return awsDem;
   }
 
+  /** Construye un muestreador bilineal de elevación a partir de la rejilla Int16 descargada. */
   private static createGridSampler(
     minLon: number,
     minLat: number,
@@ -114,6 +115,7 @@ export class TerrainTileLoader {
     };
   }
 
+  /** Codifica un Int16Array de elevaciones a Base64 para cachearlo en el backend. */
   private static int16ToBase64(arr: Int16Array): string {
     const bytes = new Uint8Array(arr.buffer, arr.byteOffset, arr.byteLength);
     let binary = '';
@@ -123,6 +125,7 @@ export class TerrainTileLoader {
     return btoa(binary);
   }
 
+  /** Decodifica un string Base64 de elevaciones a Int16Array. */
   private static base64ToInt16(b64: string): Int16Array {
     const binary = atob(b64);
     const bytes = new Uint8Array(binary.length);
@@ -164,6 +167,7 @@ export class TerrainTileLoader {
   /**
    * Descarga los tiles de elevación de AWS que cubren el bounding box completo de la estación.
    */
+  /** Descarga los tiles Terrarium PNG de AWS para un bounding box geográfico y genera el DEM. */
   public static async loadForBounds(
     minLon: number,
     minLat: number,

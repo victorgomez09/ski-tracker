@@ -15,6 +15,7 @@ export class SkiAudio {
   private rainWeather = 0;
   private active = false;
 
+  /** Inicializa el AudioContext y los tres canales de ruido filtrado (viento, cantos y clima). */
   public start() {
     if (this.active) {
       if (this.ctx && this.ctx.state === 'suspended') {
@@ -90,11 +91,13 @@ export class SkiAudio {
     this.active = true;
   }
 
+  /** Ajusta la intensidad de ambiente meteorológico (ventisca o lluvia). */
   public setWeatherAmbience(snowIntensity: number, rainIntensity: number) {
     this.snowWeather = Math.max(0, Math.min(1, snowIntensity));
     this.rainWeather = Math.max(0, Math.min(1, rainIntensity));
   }
 
+  /** Modula en tiempo real la ganancia y frecuencia de viento y nieve según velocidad y canteo. */
   public update(speedMs: number, carveIntensity: number, isGrounded: boolean) {
     if (!this.ctx || !this.windGain || !this.windFilter || !this.carveGain || !this.carveFilter) return;
 
@@ -130,6 +133,7 @@ export class SkiAudio {
     }
   }
 
+  /** Reproduce un golpe grave procedural al sufrir una caída/impacto. */
   public playCrashImpact(intensity = 1.0) {
     if (!this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
@@ -150,6 +154,7 @@ export class SkiAudio {
     osc.stop(now + 0.3);
   }
 
+  /** Silencia suavemente todos los canales de audio (al pausar o pasar a cámara aérea). */
   public stop() {
     if (!this.ctx || !this.windGain || !this.carveGain) return;
     const now = this.ctx.currentTime;

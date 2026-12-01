@@ -21,6 +21,7 @@ import { useMultiplayerSession } from './hooks/useMultiplayerSession';
 
 type WeatherButtonMode = 'live' | 'dry' | 'snow' | 'night' | 'sunset' | 'random';
 
+/** Estado inicial del HUD antes de que SceneManager emita la primera lectura de telemetría. */
 const INITIAL_HUD: HudSnapshot = {
   isReady: false,
   resortId: '',
@@ -53,11 +54,18 @@ const INITIAL_HUD: HudSnapshot = {
   controlsHint: 'WASD / Flechas carvear · Shift/J saltar · Espacio frenar · R base',
 };
 
+/** Lee el parámetro de estación en la URL (?resortId=, ?resort= o ?estacion=) para saltar el selector inicial. */
 function getInitialResortParam(): string | null {
   const params = new URLSearchParams(window.location.search);
   return params.get('resortId') || params.get('resort') || params.get('estacion');
 }
 
+/**
+ * Componente raíz del explorador 3D:
+ * - Monta el <canvas> WebGL y gestiona el ciclo de vida de SceneManager.
+ * - Renderiza el HUD (barra superior, telemetría inferior, minimapa y controles táctiles).
+ * - Coordina los modales (Selector de estación, Pausa, Gráficos, Multijugador y Alpine Shader).
+ */
 export const App: React.FC = () => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const sceneRef = useRef<SceneManager | null>(null);

@@ -224,6 +224,7 @@ export class TacticalMinimap {
     this.expandedLayers = L.layerGroup().addTo(this.expandedMap);
   }
 
+  /** Abre o cierra la vista ampliada del mapa táctico Leaflet (tecla M). */
   public toggleExpanded(open: boolean) {
     this.isExpanded = open;
     this.expandedOverlay.style.display = open ? 'flex' : 'none';
@@ -253,6 +254,7 @@ export class TacticalMinimap {
     }
   }
 
+  /** Carga pistas, remontes y POIs de la estación activa en el minimapa circular y el mapa Leaflet. */
   public setResortData(data: ResortDataPayload, projection: GeoProjection, terrain: ProceduralTerrain) {
     this.projection = projection;
     this.terrain = terrain;
@@ -594,6 +596,7 @@ export class TacticalMinimap {
     this.remotePeers = peers;
   }
 
+  /** Actualiza la posición del jugador en el rastro de sesión, el minimapa 2D y el marcador Leaflet. */
   public update(skierX: number, skierZ: number, heading: number) {
     this.skierX = skierX;
     this.skierZ = skierZ;
