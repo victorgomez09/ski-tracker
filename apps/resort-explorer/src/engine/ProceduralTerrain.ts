@@ -613,6 +613,41 @@ export class ProceduralTerrain {
     this.lastLiveZ = 99999;
   }
 
+  /**
+   * Regenera el fresado/corduroy tras el paso de una pisanieves eliminando huellas antiguas del jugador en su radio.
+   */
+  public groomArea(x: number, z: number, radius = 4.2) {
+    if (this.liveTrackPts.length === 0) return;
+    const rSq = radius * radius;
+    const before = this.liveTrackPts.length;
+    this.liveTrackPts = this.liveTrackPts.filter((p) => {
+      const dx = p.x - x;
+      const dz = p.z - z;
+      return dx * dx + dz * dz > rSq;
+    });
+    if (this.liveTrackPts.length === before) return;
+
+    if (this.liveTrackPts.length === 0) {
+      this.resetLiveTracks();
+      return;
+    }
+
+    let minX = 99999;
+    let minZ = 99999;
+    let maxX = -99999;
+    let maxZ = -99999;
+    for (let i = 0; i < this.liveTrackPts.length; i++) {
+      const p = this.liveTrackPts[i];
+      this.liveTrackPtsArr[i].set(p.x, p.z, p.heading, p.curv);
+      if (p.x < minX) minX = p.x;
+      if (p.z < minZ) minZ = p.z;
+      if (p.x > maxX) maxX = p.x;
+      if (p.z > maxZ) maxZ = p.z;
+    }
+    this.snowUniforms.uLiveCount.value = this.liveTrackPts.length;
+    this.snowUniforms.uLiveBounds.value.set(minX, minZ, maxX, maxZ);
+  }
+
   public pushLiveTrackPoint(x: number, z: number, heading: number, steerInput: number) {
     const dist = Math.hypot(x - this.lastLiveX, z - this.lastLiveZ);
     if (dist < 0.85) return;

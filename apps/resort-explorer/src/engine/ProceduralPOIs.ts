@@ -18,6 +18,7 @@ export interface BaseClusterAnchor {
  */
 export class ProceduralPOIs {
   public group: THREE.Group = new THREE.Group();
+  private windowMat: THREE.MeshStandardMaterial;
 
   constructor(
     terrain: ProceduralTerrain,
@@ -25,7 +26,17 @@ export class ProceduralPOIs {
     pois: OSMResortPOI[] = [],
     baseAnchor?: BaseClusterAnchor
   ) {
+    this.windowMat = new THREE.MeshStandardMaterial({
+      color: 0x334155,
+      emissive: 0xffb347,
+      emissiveIntensity: 0,
+      roughness: 0.25,
+    });
     this.buildPOIs(terrain, projection, pois, baseAnchor);
+  }
+
+  public setNightMode(enabled: boolean) {
+    this.windowMat.emissiveIntensity = enabled ? 1.65 : 0;
   }
 
   public rebuild(
@@ -41,8 +52,13 @@ export class ProceduralPOIs {
         const m = obj as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();
         if (m.material) {
-          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-          else m.material.dispose();
+          if (Array.isArray(m.material)) {
+            m.material.forEach((mat) => {
+              if (mat !== this.windowMat) mat.dispose();
+            });
+          } else if (m.material !== this.windowMat) {
+            m.material.dispose();
+          }
         }
       });
     }
@@ -56,10 +72,11 @@ export class ProceduralPOIs {
     baseAnchor?: BaseClusterAnchor
   ) {
     const parts: THREE.BufferGeometry[] = [];
+    const windowParts: THREE.BufferGeometry[] = [];
     const list = pois.slice(0, 45);
 
     if (list.length === 0 && baseAnchor) {
-      this.appendBaseCluster(terrain, baseAnchor.x, baseAnchor.z, parts);
+      this.appendBaseCluster(terrain, baseAnchor.x, baseAnchor.z, parts, windowParts);
     }
 
     list.forEach((poi, idx) => {
@@ -121,7 +138,19 @@ export class ProceduralPOIs {
       roof.translate(x, y + h + (isLarge ? 1.6 : 1.1), z);
       parts.push(bakeColoredGeometry(roof, 0x3b424d, 0xf2f5fc, y + h, y + h + (isLarge ? 3.5 : 2.6)));
       roof.dispose();
+
+      const win = new THREE.BoxGeometry(w * 0.68, 1.3, d + 0.16);
+      win.rotateY(rot);
+      win.translate(x, y + h * 0.55, z);
+      windowParts.push(win);
     });
+
+    if (windowParts.length > 0) {
+      const mergedWin = mergeGeometries(windowParts, false);
+      windowParts.forEach((g) => g.dispose());
+      const winMesh = new THREE.Mesh(mergedWin, this.windowMat);
+      this.group.add(winMesh);
+    }
 
     if (parts.length === 0) return;
 
@@ -141,7 +170,8 @@ export class ProceduralPOIs {
     terrain: ProceduralTerrain,
     bx: number,
     bz: number,
-    parts: THREE.BufferGeometry[]
+    parts: THREE.BufferGeometry[],
+    windowParts: THREE.BufferGeometry[]
   ) {
     const chalets = [
       { ox: 22, oz: -28, w: 34, h: 7.5, d: 15, rot: 0.08 },
@@ -168,6 +198,11 @@ export class ProceduralPOIs {
       roof.translate(cx, y + c.h + 1.8, cz);
       parts.push(bakeColoredGeometry(roof, 0x3b424d, 0xf2f5fc, y + c.h, y + c.h + 3.8));
       roof.dispose();
+
+      const win = new THREE.BoxGeometry(c.w * 0.68, 1.4, c.d + 0.16);
+      win.rotateY(c.rot);
+      win.translate(cx, y + c.h * 0.56, cz);
+      windowParts.push(win);
     });
 
     const parkX = bx;

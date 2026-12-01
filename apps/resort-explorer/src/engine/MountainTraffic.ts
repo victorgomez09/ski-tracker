@@ -5,6 +5,13 @@ import { OSMSkiPiste } from './ResortDataService.js';
 import { SkierAvatar } from './SkierAvatar.js';
 import { SnowParticles } from './SnowParticles.js';
 
+export interface DynamicTrafficCollider {
+  x: number;
+  z: number;
+  radius: number;
+  kind: 'skier_ai' | 'snowcat';
+}
+
 interface AISkierAgent {
   avatar: SkierAvatar;
   curve: THREE.CatmullRomCurve3;
@@ -178,6 +185,20 @@ export class MountainTraffic {
     return { mesh: cat, beacon };
   }
 
+  public getDynamicColliders(out: DynamicTrafficCollider[] = []): DynamicTrafficCollider[] {
+    out.length = 0;
+    if (!this.group.visible) return out;
+    for (let i = 0; i < this.aiSkiers.length; i++) {
+      const p = this.aiSkiers[i].avatar.group.position;
+      out.push({ x: p.x, z: p.z, radius: 0.85, kind: 'skier_ai' });
+    }
+    for (let i = 0; i < this.snowcats.length; i++) {
+      const p = this.snowcats[i].mesh.position;
+      out.push({ x: p.x, z: p.z, radius: 2.35, kind: 'snowcat' });
+    }
+    return out;
+  }
+
   public update(dt: number) {
     const clampedDt = Math.min(dt, 0.05);
     this.elapsed += clampedDt;
@@ -244,6 +265,7 @@ export class MountainTraffic {
       const pitch = -Math.asin(Math.max(-0.5, Math.min(0.5, tangent.y)));
       cat.mesh.rotation.set(pitch, Math.atan2(tangent.x, tangent.z), 0, 'YXZ');
       cat.beacon.visible = blinkOn;
+      this.terrain.groomArea(pt.x, pt.z, 4.2);
 
       if (Math.random() < 0.4) {
         const rearPos = pt.clone().addScaledVector(tangent, -2.4);

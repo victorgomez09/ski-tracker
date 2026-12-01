@@ -42,6 +42,13 @@ interface AnimatedLiftEntry {
   activeRiderCarrier: number;
 }
 
+export interface LiftPylonCollider {
+  x: number;
+  z: number;
+  radius: number;
+  kind: 'pylon';
+}
+
 const LIFT_COLORS = [0xe05d2c, 0x2563eb, 0x16a34a, 0x3b82f6, 0xd97706];
 
 /**
@@ -58,6 +65,13 @@ export class ProceduralLifts {
   private chairInst: THREE.InstancedMesh | null = null;
   private platterInst: THREE.InstancedMesh | null = null;
   private rideableLifts: RideableLift[] = [];
+  private pylonColliders: LiftPylonCollider[] = [];
+  private nightWindowMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    emissive: 0xffb347,
+    emissiveIntensity: 0,
+    roughness: 0.2,
+  });
   private elapsed = 0;
 
   private readonly dummy = new THREE.Object3D();
@@ -73,6 +87,14 @@ export class ProceduralLifts {
     return this.rideableLifts;
   }
 
+  public getPylonColliders(): LiftPylonCollider[] {
+    return this.pylonColliders;
+  }
+
+  public setNightMode(enabled: boolean) {
+    this.nightWindowMat.emissiveIntensity = enabled ? 1.75 : 0;
+  }
+
   public rebuild(terrain: ProceduralTerrain, projection: GeoProjection, lifts: OSMSkiLift[], includeBolaAntennas = false) {
     while (this.group.children.length > 0) {
       const child = this.group.children[0];
@@ -81,8 +103,13 @@ export class ProceduralLifts {
         const m = obj as THREE.Mesh;
         if (m.geometry) m.geometry.dispose();
         if (m.material) {
-          if (Array.isArray(m.material)) m.material.forEach((mat) => mat.dispose());
-          else m.material.dispose();
+          if (Array.isArray(m.material)) {
+            m.material.forEach((mat) => {
+              if (mat !== this.nightWindowMat) mat.dispose();
+            });
+          } else if (m.material !== this.nightWindowMat) {
+            m.material.dispose();
+          }
         }
       });
     }
@@ -90,6 +117,7 @@ export class ProceduralLifts {
     this.chairInst = null;
     this.platterInst = null;
     this.rideableLifts = [];
+    this.pylonColliders = [];
 
     this.buildLiftsFromOSM(terrain, projection, lifts, includeBolaAntennas);
   }
@@ -196,6 +224,7 @@ export class ProceduralLifts {
     const pylonMatrices: THREE.Matrix4[] = [];
     const cableGeos: THREE.BufferGeometry[] = [];
     const stationGeos: THREE.BufferGeometry[] = [];
+    const hutWinGeos: THREE.BufferGeometry[] = [];
     const auxGeos: THREE.BufferGeometry[] = [];
     const chairColorPerLift: Array<{ offset: number; count: number; color: number }> = [];
     const platterColorPerLift: Array<{ offset: number; count: number; color: number }> = [];
@@ -283,8 +312,8 @@ export class ProceduralLifts {
       const pylonCableY = isDrag ? 7.9 : 12.9;
 
       // 1. Estaciones terminales al principio (base) y al final (cumbre)
-      this.appendTerminalStationGeometry(startPos, yaw, isChair, isGondola, true, stationGeos);
-      this.appendTerminalStationGeometry(endPos, yaw + Math.PI, isChair, isGondola, false, stationGeos);
+      this.appendTerminalStationGeometry(startPos, yaw, isChair, isGondola, true, stationGeos, hutWinGeos);
+      this.appendTerminalStationGeometry(endPos, yaw + Math.PI, isChair, isGondola, false, stationGeos, hutWinGeos);
 
       // 2. Pilonas intermedias (margen de 28 m para despejar las estaciones terminales)
       const bufferDist = totalDistance > 110 ? 28 : totalDistance * 0.22;
@@ -306,6 +335,7 @@ export class ProceduralLifts {
         this.dummy.scale.set(1, pylonScaleY, 1);
         this.dummy.updateMatrix();
         pylonMatrices.push(this.dummy.matrix.clone());
+        this.pylonColliders.push({ x: pVec.x, z: pVec.z, radius: 1.05, kind: 'pylon' });
       }
 
       // 3. Cables con catenaria parabólica conectando terminales con pilonas
@@ -416,6 +446,12 @@ export class ProceduralLifts {
       this.group.add(stationsMesh);
     }
 
+    if (hutWinGeos.length > 0) {
+      const mergedWin = mergeGeometries(hutWinGeos, false);
+      hutWinGeos.forEach((g) => g.dispose());
+      this.group.add(new THREE.Mesh(mergedWin, this.nightWindowMat));
+    }
+
     // 2. InstancedMesh de TODAS las pilonas intermedias
     if (pylonMatrices.length > 0) {
       const pylonGeo = this.createPylonGeometry();
@@ -512,7 +548,8 @@ export class ProceduralLifts {
     isChair: boolean,
     isGondola: boolean,
     isBase: boolean,
-    outGeos: THREE.BufferGeometry[]
+    outGeos: THREE.BufferGeometry[],
+    outWinGeos: THREE.BufferGeometry[]
   ) {
     const localParts: THREE.BufferGeometry[] = [];
 
@@ -598,9 +635,13 @@ export class ProceduralLifts {
     pushPart(hutWall, 0x6b584b, 0x9c8675, 0.25, 2.75);
 
     const winX = hutX + (isBase ? 1.32 : -1.32);
-    const hutWin = new THREE.BoxGeometry(0.1, 1.05, 2.0);
+    const hutWin = new THREE.BoxGeometry(0.12, 1.05, 2.0);
     hutWin.translate(winX, 1.85, hutZ);
-    pushPart(hutWin, 0x1e293b, 0x475e7d, 1.3, 2.4);
+    const winCopy = hutWin.clone();
+    winCopy.rotateY(yaw);
+    winCopy.translate(pos.x, pos.y, pos.z);
+    outWinGeos.push(winCopy);
+    hutWin.dispose();
 
     const hutRoof = new THREE.ConeGeometry(2.55, 1.65, 4);
     hutRoof.rotateY(Math.PI * 0.25);

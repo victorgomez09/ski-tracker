@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { LiveWeatherInfo } from './ResortDataService.js';
-import { ProceduralTerrain } from './ProceduralTerrain.js';
+import { PisteBakingInput, ProceduralTerrain } from './ProceduralTerrain.js';
 
 export type WeatherPreset = 'sunny' | 'sunset' | 'snow' | 'rain' | 'night';
 export type WeatherMode = 'live' | 'dry' | 'snow' | 'random';
@@ -87,6 +87,22 @@ export class WeatherAtmosphere {
 
   private currentState: WeatherState;
   private targetState: WeatherState;
+
+  // Infraestructura alpina 10.18: Cañones de nieve artificial + Torres de focos nocturnos
+  private infraGroup: THREE.Group = new THREE.Group();
+  private cannonNozzles: Array<{ x: number; y: number; z: number; dx: number; dz: number }> = [];
+  private cannonPlumes: THREE.Points | null = null;
+  private cannonPlumePositions: Float32Array | null = null;
+  private cannonPlumeVelocities: Float32Array | null = null;
+  private cannonPlumeAges: Float32Array | null = null;
+  private cannonPlumeMat: THREE.PointsMaterial | null = null;
+  private floodLampMat = new THREE.MeshStandardMaterial({
+    color: 0x1e293b,
+    emissive: 0xfff0c2,
+    emissiveIntensity: 0,
+    roughness: 0.25,
+  });
+  private floodPointLights: THREE.PointLight[] = [];
 
   constructor(
     scene: THREE.Scene,
@@ -260,6 +276,183 @@ export class WeatherAtmosphere {
   public bindTerrain(terrain: ProceduralTerrain) {
     this.terrain = terrain;
     this.applyStateToScene(this.currentState);
+  }
+
+  public isNightActive(): boolean {
+    return this.currentState.headlampIntensity > 0.25;
+  }
+
+  /**
+   * Construye cañones de nieve artificial en cotas bajas/medias y torres de focos nocturnos
+   * junto a las pistas principales de base (Fase 10.18).
+   */
+  public rebuildSlopeInfrastructure(terrain: ProceduralTerrain, pistes: PisteBakingInput[]) {
+    if (!this.infraGroup.parent) {
+      this.scene.add(this.infraGroup);
+    }
+    while (this.infraGroup.children.length > 0) {
+      const child = this.infraGroup.children[0];
+      this.infraGroup.remove(child);
+      child.traverse((obj) => {
+        const m = obj as THREE.Mesh;
+        if (m.geometry) m.geometry.dispose();
+        if (m.material && m.material !== this.floodLampMat) {
+          if (Array.isArray(m.material)) m.material.forEach((mt) => mt.dispose());
+          else m.material.dispose();
+        }
+      });
+    }
+    this.cannonNozzles = [];
+    this.cannonPlumes = null;
+    this.cannonPlumePositions = null;
+    this.cannonPlumeVelocities = null;
+    this.cannonPlumeAges = null;
+    this.cannonPlumeMat = null;
+    this.floodPointLights = [];
+
+    const maxCannonY = 14 + terrain.verticalDropMeters * 0.52;
+    const maxLightY = 14 + terrain.verticalDropMeters * 0.36;
+    const cannonSpots: Array<{ x: number; y: number; z: number; yaw: number; dx: number; dz: number }> = [];
+    const lightSpots: Array<{ x: number; y: number; z: number; yaw: number }> = [];
+
+    for (let p = 0; p < pistes.length; p++) {
+      const piste = pistes[p];
+      if (!piste.samples || piste.samples.length < 10) continue;
+      const hw = piste.width * 0.5 + 2.2;
+      const step = Math.max(8, Math.floor(piste.samples.length / 5));
+
+      for (let i = 4; i < piste.samples.length - 4; i += step) {
+        const s = piste.samples[i];
+        const side = (i + p) % 2 === 0 ? 1 : -1;
+        const lx = -s.tz * side;
+        const lz = s.tx * side;
+        const ex = s.x + lx * hw;
+        const ez = s.z + lz * hw;
+        if (terrain.samplePisteMaskAt(ex, ez) > 0.45) continue;
+
+        const ey = terrain.getElevationAt(ex, ez);
+        const yaw = Math.atan2(-lx, -lz); // Apuntando hacia el interior de la pista
+
+        if (ey <= maxCannonY && cannonSpots.length < 18) {
+          const tooClose = cannonSpots.some((c) => Math.hypot(c.x - ex, c.z - ez) < 55);
+          if (!tooClose) {
+            cannonSpots.push({ x: ex, y: ey, z: ez, yaw, dx: -lx, dz: -lz });
+          }
+        }
+        if (ey <= maxLightY && lightSpots.length < 14) {
+          const tooClose = lightSpots.some((l) => Math.hypot(l.x - ex, l.z - ez) < 48);
+          if (!tooClose) {
+            lightSpots.push({ x: ex, y: ey, z: ez, yaw });
+          }
+        }
+      }
+    }
+
+    const dummy = new THREE.Object3D();
+
+    // 1. Cañones de nieve artificial (torreta amarilla + tubo lanzador)
+    if (cannonSpots.length > 0) {
+      const baseGeo = new THREE.CylinderGeometry(0.22, 0.32, 1.9, 6);
+      baseGeo.translate(0, 0.95, 0);
+      const baseInst = new THREE.InstancedMesh(
+        baseGeo,
+        new THREE.MeshStandardMaterial({ color: 0xeab308, roughness: 0.45, metalness: 0.25 }),
+        cannonSpots.length
+      );
+      const barrelGeo = new THREE.CylinderGeometry(0.32, 0.22, 1.35, 8);
+      barrelGeo.rotateX(Math.PI * 0.36);
+      barrelGeo.translate(0, 2.05, 0.35);
+      const barrelInst = new THREE.InstancedMesh(
+        barrelGeo,
+        new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.38, metalness: 0.55 }),
+        cannonSpots.length
+      );
+
+      cannonSpots.forEach((c, idx) => {
+        dummy.position.set(c.x, c.y - 0.1, c.z);
+        dummy.rotation.set(0, c.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        baseInst.setMatrixAt(idx, dummy.matrix);
+        barrelInst.setMatrixAt(idx, dummy.matrix);
+        this.cannonNozzles.push({
+          x: c.x + c.dx * 0.95,
+          y: c.y + 2.35,
+          z: c.z + c.dz * 0.95,
+          dx: c.dx,
+          dz: c.dz,
+        });
+      });
+      baseInst.instanceMatrix.needsUpdate = true;
+      barrelInst.instanceMatrix.needsUpdate = true;
+      this.infraGroup.add(baseInst, barrelInst);
+
+      // Plumas de partículas de nieve artificial
+      const ptsPerCannon = 16;
+      const totalPts = this.cannonNozzles.length * ptsPerCannon;
+      this.cannonPlumePositions = new Float32Array(totalPts * 3);
+      this.cannonPlumeVelocities = new Float32Array(totalPts * 3);
+      this.cannonPlumeAges = new Float32Array(totalPts);
+
+      for (let i = 0; i < totalPts; i++) {
+        this.cannonPlumeAges[i] = Math.random() * 1.4;
+        const noz = this.cannonNozzles[i % this.cannonNozzles.length];
+        const i3 = i * 3;
+        this.cannonPlumePositions[i3] = noz.x;
+        this.cannonPlumePositions[i3 + 1] = noz.y;
+        this.cannonPlumePositions[i3 + 2] = noz.z;
+        this.cannonPlumeVelocities[i3] = noz.dx * (5.5 + Math.random() * 2.5) + (Math.random() - 0.5) * 1.4;
+        this.cannonPlumeVelocities[i3 + 1] = 2.6 + Math.random() * 1.4;
+        this.cannonPlumeVelocities[i3 + 2] = noz.dz * (5.5 + Math.random() * 2.5) + (Math.random() - 0.5) * 1.4;
+      }
+
+      const plumeGeom = new THREE.BufferGeometry();
+      plumeGeom.setAttribute('position', new THREE.BufferAttribute(this.cannonPlumePositions, 3));
+      this.cannonPlumeMat = new THREE.PointsMaterial({
+        color: 0xf8fafc,
+        size: 1.05,
+        map: this.createSoftFlakeTexture(),
+        transparent: true,
+        opacity: 0.55,
+        depthWrite: false,
+      });
+      this.cannonPlumes = new THREE.Points(plumeGeom, this.cannonPlumeMat);
+      this.cannonPlumes.frustumCulled = false;
+      this.infraGroup.add(this.cannonPlumes);
+    }
+
+    // 2. Torres de focos nocturnos en pistas bajas/base
+    if (lightSpots.length > 0) {
+      const poleGeo = new THREE.CylinderGeometry(0.14, 0.22, 8.5, 6);
+      poleGeo.translate(0, 4.25, 0);
+      const poleInst = new THREE.InstancedMesh(
+        poleGeo,
+        new THREE.MeshStandardMaterial({ color: 0x475569, roughness: 0.6, metalness: 0.5 }),
+        lightSpots.length
+      );
+      const headGeo = new THREE.BoxGeometry(1.1, 0.42, 0.45);
+      headGeo.translate(0, 8.45, 0.2);
+      const headInst = new THREE.InstancedMesh(headGeo, this.floodLampMat, lightSpots.length);
+
+      lightSpots.forEach((l, idx) => {
+        dummy.position.set(l.x, l.y - 0.2, l.z);
+        dummy.rotation.set(0, l.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        poleInst.setMatrixAt(idx, dummy.matrix);
+        headInst.setMatrixAt(idx, dummy.matrix);
+
+        if (idx % 3 === 0 && this.floodPointLights.length < 4) {
+          const pLight = new THREE.PointLight(0xffefc2, 0, 58, 1.4);
+          pLight.position.set(l.x, l.y + 8.0, l.z);
+          this.infraGroup.add(pLight);
+          this.floodPointLights.push(pLight);
+        }
+      });
+      poleInst.instanceMatrix.needsUpdate = true;
+      headInst.instanceMatrix.needsUpdate = true;
+      this.infraGroup.add(poleInst, headInst);
+    }
   }
 
   public setAerialView(enabled: boolean) {
@@ -478,6 +671,16 @@ export class WeatherAtmosphere {
     this.dustPoints.visible = s.snowOpacity < 0.35 && s.rainOpacity < 0.2;
     this.dustMaterial.opacity = s.headlampIntensity > 0.5 ? 0.16 : 0.42;
 
+    // Iluminación nocturna en torres de focos y modo nieve artificial en cañones
+    const isNight = s.headlampIntensity > 0.25;
+    this.floodLampMat.emissiveIntensity = isNight ? 2.4 : 0;
+    for (let i = 0; i < this.floodPointLights.length; i++) {
+      this.floodPointLights[i].intensity = isNight ? 26 : 0;
+    }
+    if (this.cannonPlumes) {
+      this.cannonPlumes.visible = s.snowOpacity < 0.30 && s.rainOpacity < 0.10;
+    }
+
     // Sincronizar shader de nieve del terreno
     if (this.terrain) {
       this.terrain.setSunDirection(s.sunDir);
@@ -658,6 +861,37 @@ export class WeatherAtmosphere {
         this.snowPositions[ix + 2] = this.wrapCoord(this.snowPositions[ix + 2] + driftZ * clampedDt, minZ, this.snowBoxXZ);
       }
       this.snowPoints.geometry.attributes.position.needsUpdate = true;
+    }
+
+    // Plumas de nieve artificial disparadas por los cañones
+    if (
+      this.cannonPlumes?.visible &&
+      this.cannonPlumePositions &&
+      this.cannonPlumeVelocities &&
+      this.cannonPlumeAges &&
+      this.cannonNozzles.length > 0
+    ) {
+      const totalPts = this.cannonPlumeAges.length;
+      for (let i = 0; i < totalPts; i++) {
+        this.cannonPlumeAges[i] += clampedDt;
+        const i3 = i * 3;
+        if (this.cannonPlumeAges[i] >= 1.4) {
+          this.cannonPlumeAges[i] = 0;
+          const noz = this.cannonNozzles[i % this.cannonNozzles.length];
+          this.cannonPlumePositions[i3] = noz.x;
+          this.cannonPlumePositions[i3 + 1] = noz.y;
+          this.cannonPlumePositions[i3 + 2] = noz.z;
+          this.cannonPlumeVelocities[i3] = noz.dx * (5.5 + Math.random() * 2.5) + (Math.random() - 0.5) * 1.4;
+          this.cannonPlumeVelocities[i3 + 1] = 2.6 + Math.random() * 1.4;
+          this.cannonPlumeVelocities[i3 + 2] = noz.dz * (5.5 + Math.random() * 2.5) + (Math.random() - 0.5) * 1.4;
+        } else {
+          this.cannonPlumeVelocities[i3 + 1] -= 3.6 * clampedDt;
+          this.cannonPlumePositions[i3] += this.cannonPlumeVelocities[i3] * clampedDt;
+          this.cannonPlumePositions[i3 + 1] += this.cannonPlumeVelocities[i3 + 1] * clampedDt;
+          this.cannonPlumePositions[i3 + 2] += this.cannonPlumeVelocities[i3 + 2] * clampedDt;
+        }
+      }
+      this.cannonPlumes.geometry.attributes.position.needsUpdate = true;
     }
 
     // Gotas de lluvia alrededor de la cámara

@@ -3,6 +3,13 @@ import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js
 import { ProceduralTerrain } from './ProceduralTerrain.js';
 import { AlpineNoise, bakeColoredGeometry, createPRNG } from './AlpineSnowMaterial.js';
 
+export interface StaticObstacleCollider {
+  x: number;
+  z: number;
+  radius: number;
+  kind: 'tree' | 'rock';
+}
+
 /**
  * Vegetación alpina procedural estilo Sierra de Guadarrama (0 KB de assets):
  * - Pinos silvestres de 3 niveles con nieve acumulada y variación HSL por instancia.
@@ -21,6 +28,10 @@ export class ProceduralVegetation {
   private readonly maxPiornos = 650;
   private readonly maxRocks: number;
   private readonly noise = new AlpineNoise(28080);
+  private treeColliders: StaticObstacleCollider[] = [];
+  private rockColliders: StaticObstacleCollider[] = [];
+  private activeTreeLimit = 0;
+  private activeRockLimit = 0;
 
   constructor(terrain: ProceduralTerrain, count = 4500, rockCount = 650) {
     this.maxTrees = count;
@@ -77,9 +88,20 @@ export class ProceduralVegetation {
   public setLODCounts(treeCount: number, rockCount: number) {
     const safeTrees = Math.max(0, Math.min(this.maxTrees, treeCount));
     const safeRocks = Math.max(0, Math.min(this.maxRocks, rockCount));
+    this.activeTreeLimit = safeTrees;
+    this.activeRockLimit = safeRocks;
     this.instancedMesh.count = safeTrees;
     this.piornosMesh.count = Math.min(this.maxPiornos, Math.round((safeTrees / Math.max(1, this.maxTrees)) * this.maxPiornos));
     this.rocksMesh.count = safeRocks;
+  }
+
+  public getColliders(): StaticObstacleCollider[] {
+    const tCount = this.activeTreeLimit > 0 ? Math.min(this.activeTreeLimit, this.treeColliders.length) : this.treeColliders.length;
+    const rCount = this.activeRockLimit > 0 ? Math.min(this.activeRockLimit, this.rockColliders.length) : this.rockColliders.length;
+    return [
+      ...this.treeColliders.slice(0, tCount),
+      ...this.rockColliders.slice(0, rCount),
+    ];
   }
 
   private createSnowyPineGeometry(): THREE.BufferGeometry {
@@ -109,6 +131,8 @@ export class ProceduralVegetation {
   }
 
   private populateAll(terrain: ProceduralTerrain) {
+    this.treeColliders = [];
+    this.rockColliders = [];
     const rand = createPRNG(407945);
     const dummy = new THREE.Object3D();
     const tmpColor = new THREE.Color();
@@ -153,6 +177,7 @@ export class ProceduralVegetation {
             .setRGB(1, 1, 1)
             .offsetHSL((rand() - 0.5) * 0.03, (rand() - 0.5) * 0.08, (rand() - 0.5) * 0.14);
           this.instancedMesh.setColorAt(treesPlaced, tmpColor);
+          this.treeColliders.push({ x, z, radius: 0.72 * s, kind: 'tree' });
           treesPlaced++;
         }
       } else if (y >= localTreeLine && y < piornoMaxY && piornosPlaced < this.maxPiornos && rand() < 0.25) {
@@ -197,13 +222,17 @@ export class ProceduralVegetation {
 
       const y = terrain.getElevationAt(x, z);
       if (y >= minRockY) {
+        const rx = 0.7 + rand() * 1.4;
+        const ry = 0.5 + rand() * 0.9;
+        const rz = 0.7 + rand() * 1.4;
         dummy.position.set(x, y - 0.45, z);
-        dummy.scale.set(0.7 + rand() * 1.4, 0.5 + rand() * 0.9, 0.7 + rand() * 1.4);
+        dummy.scale.set(rx, ry, rz);
         dummy.rotation.set(rand() * 0.5, rand() * Math.PI * 2, rand() * 0.5);
         dummy.updateMatrix();
         this.rocksMesh.setMatrixAt(rocksPlaced, dummy.matrix);
         tmpColor.setRGB(1, 1, 1);
         this.rocksMesh.setColorAt(rocksPlaced, tmpColor);
+        this.rockColliders.push({ x, z, radius: Math.max(rx, rz) * 1.12, kind: 'rock' });
         rocksPlaced++;
       }
     }

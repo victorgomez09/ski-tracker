@@ -47,10 +47,10 @@ export class Bridge {
     const params = new URLSearchParams(window.location.search);
     if (onConfigReceived) {
       onConfigReceived({
-        name: params.get('resort') || 'Valdesquí',
-        summitAltitude: Number(params.get('summit')) || 2280,
-        baseAltitude: Number(params.get('base')) || 1860,
-        pistesCount: Number(params.get('pistes')) || 22.3,
+        name: params.get('resort') || '',
+        summitAltitude: Number(params.get('summit')),
+        baseAltitude: Number(params.get('base')),
+        pistesCount: Number(params.get('pistes')),
       });
     }
 

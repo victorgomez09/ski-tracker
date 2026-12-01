@@ -21,6 +21,13 @@ interface ProcessedPisteForProps {
   samples: PisteBakeSample[];
 }
 
+export interface FenceColliderSegment {
+  ax: number;
+  az: number;
+  bx: number;
+  bz: number;
+}
+
 interface PolePlacement {
   x: number;
   y: number;
@@ -38,6 +45,7 @@ export class ProceduralPistes {
   public group: THREE.Group = new THREE.Group();
   private centerlines: PisteCenterline[] = [];
   private bakingInputs: PisteBakingInput[] = [];
+  private fenceSegments: FenceColliderSegment[] = [];
   private terrainRef: ProceduralTerrain;
   private aerialHighlight = false;
 
@@ -107,6 +115,10 @@ export class ProceduralPistes {
     return this.bakingInputs;
   }
 
+  public getFenceSegments(): FenceColliderSegment[] {
+    return this.fenceSegments;
+  }
+
   public getPisteAt(x: number, z: number): { name: string; number: string; difficulty: string; color: number } | null {
     let best: PisteCenterline | null = null;
     let bestDistSq = Infinity;
@@ -149,6 +161,7 @@ export class ProceduralPistes {
   private buildPistesFromOSM(terrain: ProceduralTerrain, projection: GeoProjection, pistes: OSMSkiPiste[]) {
     this.centerlines = [];
     this.bakingInputs = [];
+    this.fenceSegments = [];
     const processed: ProcessedPisteForProps[] = [];
 
     pistes.forEach((piste, index) => {
@@ -462,6 +475,7 @@ export class ProceduralPistes {
         uvs.push(run * 0.38, 0, run * 0.38, 1);
       }
       for (let i = 0; i < pts.length - 1; i++) {
+        this.fenceSegments.push({ ax: pts[i].x, az: pts[i].z, bx: pts[i + 1].x, bz: pts[i + 1].z });
         const a = vOff + i * 2;
         indices.push(a, a + 2, a + 1, a + 1, a + 2, a + 3);
       }

@@ -369,7 +369,7 @@ export class TacticalMinimap {
           className: 'piste-map-label',
           iconSize: [0, 0],
           iconAnchor: [0, 0],
-          html: `<span class="piste-inline-text" style="transform:translate(-50%,-50%) rotate(${angleDeg.toFixed(1)}deg);color:${p.color};">${p.name}</span>`,
+          html: `<span class="inline-block whitespace-nowrap text-[10px] font-extrabold tracking-tight pointer-events-none drop-shadow-[0_1px_2px_rgba(255,255,255,0.95)]" style="transform:translate(-50%,-50%) rotate(${angleDeg.toFixed(1)}deg);color:${p.color};">${p.name}</span>`,
         });
         L.marker(p.latLngs[midIdx], { icon: labelIcon, interactive: false }).addTo(this.expandedLayers!);
       }
@@ -546,19 +546,19 @@ export class TacticalMinimap {
 
     this.selectionMenu.style.display = 'flex';
     this.selectionMenu.innerHTML = `
-      <div class="sel-menu-header">
-        <div>
-          <span class="sel-badge" style="background:${target.badgeColor};">${target.badgeText}</span>
-          <h3>${target.title}</h3>
+      <div class="flex items-start justify-between gap-3">
+        <div class="space-y-1.5">
+          <span class="inline-block rounded-full px-2.5 py-0.5 text-[11px] font-bold text-white shadow-sm" style="background:${target.badgeColor};">${target.badgeText}</span>
+          <h3 class="text-base font-extrabold text-white leading-tight">${target.title}</h3>
         </div>
-        <button class="sel-close-btn" id="sel-menu-cancel">✕</button>
+        <button class="rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-bold text-slate-300 hover:bg-white/15 transition cursor-pointer" id="sel-menu-cancel">✕</button>
       </div>
-      <div class="sel-menu-details">
+      <div class="space-y-1 text-xs text-slate-300 border-t border-white/10 pt-2.5">
         ${target.details.map((d) => `<div>• ${d}</div>`).join('')}
       </div>
-      <div class="sel-menu-actions">
-        <button class="sel-btn-cancel" id="sel-btn-cancel">Cancelar</button>
-        <button class="sel-btn-go" id="sel-btn-go">${actionLabel}</button>
+      <div class="flex items-center justify-end gap-2 pt-1">
+        <button class="rounded-xl border border-white/15 bg-white/5 px-3.5 py-2 text-xs font-semibold text-slate-200 hover:bg-white/15 transition cursor-pointer" id="sel-btn-cancel">Cancelar</button>
+        <button class="rounded-xl bg-sky-500 px-4 py-2 text-xs font-extrabold text-slate-950 shadow-lg hover:bg-sky-400 transition cursor-pointer" id="sel-btn-go">${actionLabel}</button>
       </div>
     `;
 

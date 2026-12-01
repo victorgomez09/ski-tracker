@@ -28,12 +28,12 @@ mindmap
     3. Nieve & Meteorología
       Partes de nieve en vivo
       Webcams en directo
-      Apertura de pistas/remontes
+      Calidad por orientación solar
     4. Gamificación & Social
       Replay 3D de la bajada
       Segmentos estilo Strava
-      Kudos y comentarios
-      Season Recap
+      Colas en remontes en vivo
+      Season Recap & Stickers
     5. Wearables & Hardware
       Apple Watch / Wear OS
       Sincronización Strava
@@ -42,10 +42,10 @@ mindmap
       Plan PRO (RevenueCat)
       Optimización extrema de batería
     7. Explorador 3D & Juego
-      Generación procedimental
-      Terreno DEM y Pistas OSM
-      Simulador de descenso
-      Web y App WebView
+      Terreno DEM y shader alpino
+      Pistas, balizas y remontes 3D
+      Multijugador en vivo
+      Asistente Alpino & Misiones
 ```
 
 ---
@@ -54,13 +54,13 @@ mindmap
 
 | Área | Estado Actual (v1.x - v2.0-beta) | Próximo Salto Cualitativo |
 | :--- | :--- | :--- |
-| **Tracking** | Multi-actividad, segmentación nieve vs outdoor, HUD dinámico, buffer SQLite | Algoritmo adaptativo en frío (-10°C), menor consumo GPS, detección de paradas inteligente |
-| **Mapas & Pistas** | MapLibre (2D/3D con sombras DEM), POIs y servicios, cálculo de rutas Dijkstra con filtros por nivel, clima y rapidez, paquetes offline 100% descargables por estación con soporte completo en mapa y tracking | Visualización de partes de nieve y estado abierto/cerrado en tiempo real |
-| **Social** | Amigos, solicitudes, feed comunitario básico, live location en mapa | Reacciones (kudos), comentarios, leaderboards por estación, puntos de encuentro |
-| **Meteo** | Integración básica Open-Meteo (temperatura, viento, rachas) | Partes de nieve (snow reports), webcams integradas, cota de nieve en tiempo real |
-| **Analítica** | Métricas agregadas (desnivel, velocidad máx/media, lista de bajadas) | Reproductor 3D de ruta (Relive), comparador de bajadas, segmentos cronometrados |
-| **Plataformas** | React Native (Expo) Android / iOS / Web | Wearables (relojes inteligentes), exportación e importación GPX/Strava |
-| **Simulador 3D** | Ninguno | Explorador interactivo procedimental en Three.js con estaciones, pistas y remontes reales |
+| **Tracking** | Multi-actividad, segmentación nieve vs outdoor, HUD dinámico, buffer SQLite | Detección pasiva de colas en remontes, análisis de giros/carving, exportación GPX/FIT |
+| **Mapas & Pistas** | MapLibre (2D/3D con sombras DEM), POIs y servicios, cálculo de rutas Dijkstra con filtros por nivel, clima y rapidez, paquetes offline 100% descargables por estación con soporte completo en mapa y tracking | Tiempos de espera en remontes integrados en rutas, mapa de exposición solar/hielo y preview 3D de ruta |
+| **Social** | Amigos, solicitudes, feed comunitario, reacciones (kudos), comentarios, crews, meeting points y ghost mode | Leaderboards por segmentos, buddy check de batería baja y comparativas de bajadas |
+| **Meteo** | Multi-elevación Open-Meteo (espesor base/cumbre, previsión 7 días, calidad de nieve, isocero, boletín de aludes BPA) | Exposición solar hora a hora por orientación de ladera y alertas inteligentes de nieve polvo |
+| **Analítica** | Métricas agregadas (desnivel, velocidad máx/media, lista de bajadas) | Replay 3D sobre el terreno real del simulador, resumen IA de jornada y tarjetas Stories/Widgets |
+| **Plataformas** | React Native (Expo) Android / iOS / Web | Wearables (Apple Watch / Wear OS), widgets en pantalla de bloqueo y Strava / Health |
+| **Simulador 3D** | Motor procedural Three.js (`apps/resort-explorer`): DEM real AWS Terrarium, shader alpino PBR con surcos por pista, balizas y redes, remontes interactivos (telesilla/percha), IA, clima en vivo y multijugador | Iluminación nocturna y cañones de nieve, slalom gigante/misiones, replay GPS real en 3D y personalización del rider |
 
 ---
 
@@ -91,6 +91,10 @@ mindmap
   - **Utilidad:** Visualizar en MapLibre la pendiente real y las crestas montañosas mediante teselas DEM (Digital Elevation Model), facilitando la orientación en valles complejos.
   - **Prioridad:** 🟢 Baja | **Complejidad:** M
 
+- [ ] **1.5 Tiempos de Espera en Colas de Remontes en Tiempo Real (Crowd-Sourced Lift Queues)**
+  - **Utilidad:** Detectar de forma anónima cuánto tiempo permanecen parados los usuarios de la app en la base de cada remonte antes de iniciar la subida, mostrando un indicador vivo (`~4 min`, `~12 min`) sobre el mapa y en el calculador de rutas (`ski-routing.util.ts`) para esquivar cuellos de botella en horas punta.
+  - **Prioridad:** 🟡 Media | **Complejidad:** M
+
 ---
 
 ## 🛡️ 2. Seguridad en Montaña y Rescate (Safety First)
@@ -115,6 +119,10 @@ mindmap
   - **Detalle:** Visible en tiempo real para todos los amigos del grupo, mostrando la distancia y la ruta de esquí para llegar.
   - **Prioridad:** 🟡 Media | **Complejidad:** S
 
+- [ ] **2.4 "Buddy Check": Alerta de Batería Crítica y Desconexión en Grupo**
+  - **Utilidad:** Si un miembro de una *Crew* o ruta compartida cae por debajo del 10 % de batería o deja de enviar posición en zona fuera de pista durante más de 20 minutos, mostrar al grupo su última ubicación/pista conocida y hora de registro.
+  - **Prioridad:** 🟡 Media | **Complejidad:** S
+
 ---
 
 ## ❄️ 3. Información de Nieve, Meteorología y Previsión de Nevadas
@@ -131,6 +139,10 @@ mindmap
     - [x] **Backend:** Extensión de `WeatherService` y `WeatherHandler` con soporte para multi-elevación (`baseElev` y `summitElev`) y cálculo de `SnowReport`. Sistema de caché en memoria de 1 hora (`gin-contrib/cache`) por estación/coordenadas para proteger los límites de la API pública de Open-Meteo.
     - [x] **Frontend:** Integración unificada dentro del componente `WeatherForecastDetails` en la pantalla de detalle de estación: pestaña destacada de "Nieve", barra de estado rápido en "Actual", y desglose diario de nevadas previstas. (Se descartaron webcams genéricas y estimaciones de remontes abiertos para mantener datos 100% precisos basados en modelos meteorológicos).
   - **Prioridad:** 🔴 Alta | **Complejidad:** M
+
+- [ ] **3.2 Mapa de Exposición Solar y Calidad de Nieve por Orientación de Ladera**
+  - **Utilidad:** Cruzar orientación y pendiente de cada pista (DEM) con la posición solar por hora y temperatura ambiente para estimar qué pistas mantienen mejor nieve polvo a la sombra y cuáles pasan a nieve primavera/húmeda o hielo al caer la tarde.
+  - **Prioridad:** 🟡 Media | **Complejidad:** M
 
 ---
 
@@ -164,6 +176,10 @@ mindmap
     - [ ] Velocidad punta del año.
     - [ ] Estación favorita y pistas más repetidas.
   - **Prioridad:** 🟡 Media | **Complejidad:** S
+
+- [ ] **4.5 Analítica de Carving, Comparador de Bajadas y Tarjetas Compartibles (Stories / Widgets)**
+  - **Utilidad:** Analizar simetría de giros, ritmo de carving y superponer dos bajadas por la misma pista para comparar trazadas y velocidades curva a curva; incluir generador de tarjetas transparentes (stickers sobre foto) y widget de pantalla de bloqueo con desnivel y velocidad máxima en vivo.
+  - **Prioridad:** 🟡 Media | **Complejidad:** M
 
 ---
 
@@ -378,7 +394,7 @@ Plataforma interactiva 3D procedural (inspirada en *Endless Peaks* / *Grand Moun
       - Botón **"👥 Amigos / Invitar"** en el HUD del simulador mostrando quién está conectado en la sala y en qué pista se encuentra.
   - **Prioridad:** 🟡 Media | **Complejidad:** XL
 
-- [ ] **10.17 Sistema de Físicas de Caídas e Impactos (*Crash & Recovery*)**
+- [x] **10.17 Sistema de Físicas de Caídas e Impactos (*Crash & Recovery*)**
   - **Disparadores Realistas de Caída:**
     - **Colisiones con tráfico y entorno:** Impactos por encima de un umbral de velocidad contra esquiadores IA, máquinas pisanieves (`MountainTraffic`), pilonas de remontes, árboles, rocas o vallas de seguridad.
     - **Aterrizajes desequilibrados:** Aterrizar saltos con demasiado ángulo lateral o velocidad vertical excesiva.
@@ -389,6 +405,32 @@ Plataforma interactiva 3D procedural (inspirada en *Endless Peaks* / *Grand Moun
   - **Recuperación:**
     - Levantamiento automático tras ~2 segundos (o con botón/tecla rápida) recolocando al esquiador/snowboarder estable sobre la nieve sin perder el progreso de la sesión.
   - **Prioridad:** 🟡 Media | **Complejidad:** M
+
+- [x] **10.18 Ambientación Alpina Viva: Cañones de Nieve, Esquí Nocturno y Presets Visuales**
+  - **Cañones de Nieve Artificial Procedurales:** Emisores de nieve (`InstancedMesh` + plumas de partículas) en enlaces y cotas bajas cuando las condiciones térmicas son óptimas.
+  - **Iluminación Nocturna en Pistas y Casetas (`🌙`):** Torres de focos en pistas principales de base, ventanas iluminadas en chalets/casetas y balizas reflectantes en modo Noche.
+  - **Pisanieves Regenerando Corduroy y Presets Guardados:** Que el paso de las máquinas IA refresque la nieve pisada borrando huellas antiguas y que el cajón de shader alpino guarde el perfil visual favorito del usuario (`localStorage`).
+  - **Prioridad:** 🟢 Baja | **Complejidad:** M
+
+- [ ] **10.19 Competiciones, Slalom Cronometrado y Misiones de Estación**
+  - **Circuitos de Slalom Gigante / Super-G:** Puertas dobles generadas sobre trazados reales con cronometraje por sectores, penalización al saltar puerta y ranking en el backend por pista y estación.
+  - **Retos Diarios y Modo Patrulla:** Desafíos rápidos (*"Baja de cumbre a base en menos de 2 min"*, *"Encadena 3 sectores sin frenar"* o mini-misiones de rescate llevando ayuda hasta una baliza SOS).
+  - **Prioridad:** 🟡 Media | **Complejidad:** L
+
+- [ ] **10.20 Puente Completo App ↔ Simulador 3D (Replays Reales, Rutas y Personalización)**
+  - **Replay 3D de Sesiones Grabadas:** Cargar cualquier sesión GPS real desde la app para reproducir tu avatar bajando tu trazada exacta sobre el DEM real de la montaña (y correr contra tu propio *Ghost*).
+  - **Previsualización 3D de Rutas (`Smart Ski Routing`):** Botón en la app para abrir el visor 3D sobrevolando o guiando con balizas luminosas la ruta calculada de pista en pista.
+  - **Personalización del Rider:** Selección de colores de chaqueta, casco, mochila, esquís y tabla desbloqueables con kilómetros y logros reales de la app.
+  - **Prioridad:** 🔴 Alta | **Complejidad:** L
+
+---
+
+## 🧠 11. Asistente Alpino Inteligente (AI Alpine Copilot)
+
+- [ ] **11.1 Recomendador Contextual en Tiempo Real:** Sugerir la próxima bajada o remonte según tu ritmo del día, la hora de cierre de enlaces, rachas de viento en cumbre y colas estimadas.
+  - **Prioridad:** 🟡 Media | **Complejidad:** M
+- [ ] **11.2 Crónica y Análisis Post-Sesión Automático:** Generar al terminar la jornada un resumen legible con hitos destacados (pista más rápida, comparación con tus medias históricas, progresión de desnivel y condiciones encontradas).
+  - **Prioridad:** 🟢 Baja | **Complejidad:** S
 
 
 ---

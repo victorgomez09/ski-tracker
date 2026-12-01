@@ -39,6 +39,10 @@ export class SkierAvatar {
   private leftPoleGroup: THREE.Group = new THREE.Group();
   private rightPoleGroup: THREE.Group = new THREE.Group();
   private skiGroupNodes: THREE.Group[] = [];
+  private skiBladeNodes: THREE.Group[] = [];
+  private detachedSkisGroup: THREE.Group = new THREE.Group();
+  private detachedLeftSki: THREE.Group = new THREE.Group();
+  private detachedRightSki: THREE.Group = new THREE.Group();
   private snowboardGroup: THREE.Group = new THREE.Group();
   private perchaGroup: THREE.Group = new THREE.Group();
 
@@ -90,31 +94,35 @@ export class SkierAvatar {
     this.group.add(this.bodyPivot);
 
     // 1. Esquís de carving con cantos de acero, espátulas y fijaciones
-    [-0.17, 0.17].forEach((ox) => {
-      const skiGroup = new THREE.Group();
-      skiGroup.position.set(ox, 0.025, 0);
-
-      // Cuerpo principal del esquí
+    const createSkiBlade = () => {
+      const blade = new THREE.Group();
       const skiBody = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.024, 1.72), skiTopMat);
-      skiGroup.add(skiBody);
+      blade.add(skiBody);
 
-      // Cantos metálicos laterales
       const edges = new THREE.Mesh(new THREE.BoxGeometry(0.112, 0.012, 1.70), steelEdgeMat);
       edges.position.y = -0.008;
-      skiGroup.add(edges);
+      blade.add(edges);
 
-      // Espátula delantera curvada y cola
       const tip = new THREE.Mesh(new THREE.BoxGeometry(0.105, 0.02, 0.22), skiAccentMat);
       tip.position.set(0, 0.036, 0.94);
       tip.rotation.x = -0.36;
-      skiGroup.add(tip);
+      blade.add(tip);
 
-      // Fijaciones (puntera y talonera)
       const toeBind = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.05, 0.14), skiAccentMat);
       toeBind.position.set(0, 0.03, 0.14);
       const heelBind = new THREE.Mesh(new THREE.BoxGeometry(0.085, 0.06, 0.15), bootMat);
       heelBind.position.set(0, 0.035, -0.18);
-      skiGroup.add(toeBind, heelBind);
+      blade.add(toeBind, heelBind);
+      return blade;
+    };
+
+    [-0.17, 0.17].forEach((ox) => {
+      const skiGroup = new THREE.Group();
+      skiGroup.position.set(ox, 0.025, 0);
+
+      const blade = createSkiBlade();
+      skiGroup.add(blade);
+      this.skiBladeNodes.push(blade);
 
       // Bota alpina inclinada hacia delante
       const bootLower = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.11, 0.30), bootMat);
@@ -127,6 +135,13 @@ export class SkierAvatar {
       this.skiGroupNodes.push(skiGroup);
       this.bodyPivot.add(skiGroup);
     });
+
+    // Esquís desprendidos en el punto de caída (modo esquí)
+    this.detachedLeftSki.add(createSkiBlade());
+    this.detachedRightSki.add(createSkiBlade());
+    this.detachedSkisGroup.add(this.detachedLeftSki, this.detachedRightSki);
+    this.detachedSkisGroup.visible = false;
+    this.group.add(this.detachedSkisGroup);
 
     // 1b. Tabla de Snowboard twin-tip con cantos de acero, espátulas y fijaciones
     this.snowboardGroup.position.set(0, 0.025, 0);
@@ -294,6 +309,10 @@ export class SkierAvatar {
   private restoreStandingRig() {
     this.bodyPivot.position.set(0, 0, 0);
     this.bodyPivot.rotation.set(0, 0, 0);
+    this.detachedSkisGroup.visible = false;
+    this.skiBladeNodes.forEach((b) => {
+      b.visible = true;
+    });
 
     this.skiGroupNodes.forEach((ski, idx) => {
       ski.position.set(idx === 0 ? -0.17 : 0.17, 0.025, 0);
@@ -335,6 +354,49 @@ export class SkierAvatar {
   public exitLiftPose() {
     this.perchaGroup.visible = false;
     this.restoreStandingRig();
+  }
+
+  public exitCrashPose() {
+    this.restoreStandingRig();
+  }
+
+  /**
+   * Animación de caída/rodadura en estado crashed y equipo desprendido (esquís sueltos).
+   */
+  public updateCrashPose(elapsedCrashSec: number, tumbleDir: number) {
+    this.perchaGroup.visible = false;
+    const rollDecay = Math.min(1, elapsedCrashSec / 0.9);
+    const spin = tumbleDir * Math.min(Math.PI * 1.4, elapsedCrashSec * 3.8);
+    const wobble = Math.sin(elapsedCrashSec * 9.0) * (1.0 - rollDecay * 0.7);
+
+    this.bodyPivot.position.set(0, 0.24 + Math.abs(Math.sin(spin)) * 0.12, 0);
+    this.bodyPivot.rotation.set(Math.PI * 0.44 + wobble * 0.28, tumbleDir * 0.45, spin * 0.55);
+
+    this.leftShin.rotation.set(0.55 + wobble * 0.25, 0, -0.15);
+    this.rightShin.rotation.set(0.35 - wobble * 0.25, 0, 0.18);
+    this.leftThigh.rotation.set(-0.75 + wobble * 0.2, 0, -0.12);
+    this.rightThigh.rotation.set(-0.55 - wobble * 0.2, 0, 0.14);
+
+    this.hipsGroup.position.set(0, 0.80, -0.04);
+    this.hipsGroup.rotation.set(0, tumbleDir * 0.25, wobble * 0.25);
+    this.torsoGroup.rotation.set(0.35, tumbleDir * 0.2, wobble * 0.3);
+    this.headGroup.rotation.set(-0.22, -tumbleDir * 0.3, 0);
+    this.leftArm.rotation.set(-0.6 + wobble * 0.4, 0, -0.85);
+    this.rightArm.rotation.set(-0.4 - wobble * 0.4, 0, 0.85);
+
+    if (this.riderMode === 'ski') {
+      this.skiBladeNodes.forEach((b) => {
+        b.visible = false;
+      });
+      this.detachedSkisGroup.visible = true;
+      const scatter = Math.min(1, elapsedCrashSec * 2.5);
+      this.detachedLeftSki.position.set(-0.65 - scatter * 0.35, 0.04, -0.6 - scatter * 0.4);
+      this.detachedLeftSki.rotation.set(0.03, 0.55 * tumbleDir + 0.4, 0.08);
+      this.detachedRightSki.position.set(0.75 + scatter * 0.45, 0.05, -0.9 - scatter * 0.5);
+      this.detachedRightSki.rotation.set(-0.04, -0.75 * tumbleDir - 0.3, -0.12);
+    } else {
+      this.detachedSkisGroup.visible = false;
+    }
   }
 
   /**
@@ -425,6 +487,10 @@ export class SkierAvatar {
     this.stance = stance;
 
     const isBoard = mode === 'snowboard';
+    this.detachedSkisGroup.visible = false;
+    this.skiBladeNodes.forEach((b) => {
+      b.visible = !isBoard;
+    });
     this.skiGroupNodes.forEach((n) => {
       n.visible = !isBoard;
     });

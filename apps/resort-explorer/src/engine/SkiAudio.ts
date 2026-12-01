@@ -130,6 +130,26 @@ export class SkiAudio {
     }
   }
 
+  public playCrashImpact(intensity = 1.0) {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+
+    osc.type = 'triangle';
+    osc.frequency.setValueAtTime(115, now);
+    osc.frequency.exponentialRampToValueAtTime(38, now + 0.24);
+
+    const amp = Math.min(0.45, 0.22 * Math.max(0.5, intensity));
+    gain.gain.setValueAtTime(amp, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.28);
+
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.3);
+  }
+
   public stop() {
     if (!this.ctx || !this.windGain || !this.carveGain) return;
     const now = this.ctx.currentTime;

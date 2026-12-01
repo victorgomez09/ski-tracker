@@ -1,5 +1,3 @@
-import valdesquiOsmData from '../data/valdesqui-osm.json';
-
 export interface GeoJSONGeometry {
   type: string;
   coordinates: [number, number][] | [number, number, number][];
@@ -173,14 +171,14 @@ const FALLBACK_RESORTS_CATALOG: ResortSummary[] = [
  * con catálogo offline de respaldo para exploración instantánea.
  */
 export class ResortDataService {
-  private static activeResort: ResortDataPayload = ResortDataService.getValdesquiOfflineData();
+  private static activeResort: ResortDataPayload | null = null;
 
   public static getApiBaseUrl(): string {
     const params = new URLSearchParams(window.location.search);
     return params.get('apiBaseUrl') || 'http://localhost:8082';
   }
 
-  public static getActiveResort(): ResortDataPayload {
+  public static getActiveResort(): ResortDataPayload | null {
     return this.activeResort;
   }
 
@@ -393,10 +391,6 @@ export class ResortDataService {
    * y que no sea Valdesquí (que cuenta con su dataset OSM completo embebido).
    */
   public static buildOfflineResortFallback(summary: ResortSummary): ResortDataPayload {
-    if (summary.id === 'valdesqui' || summary.name.toLowerCase().includes('valdesqu')) {
-      return this.getValdesquiOfflineData();
-    }
-
     const lat = summary.latitude;
     const lon = summary.longitude;
     const pistes: OSMSkiPiste[] = [
@@ -469,10 +463,6 @@ export class ResortDataService {
       pistes,
       lifts,
     };
-  }
-
-  public static getValdesquiOfflineData(): ResortDataPayload {
-    return valdesquiOsmData as unknown as ResortDataPayload;
   }
 
   /**

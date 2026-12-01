@@ -7,13 +7,83 @@ import { ProceduralPOIs } from './ProceduralPOIs.js';
 import { GeoProjection } from './GeoProjection.js';
 import { LiveWeatherInfo, ResortDataService, ResortDataPayload } from './ResortDataService.js';
 import { ResortConfig } from './Bridge.js';
-import { SkierController, SkierInputState } from './SkierController.js';
+import { SkierCameraMode, SkierController, SkierInputState } from './SkierController.js';
 import { TerrainTileLoader } from './TerrainTileLoader.js';
 import { TacticalMinimap } from './TacticalMinimap.js';
 import { WeatherAtmosphere, WeatherMode } from './WeatherAtmosphere.js';
-import { MountainTraffic } from './MountainTraffic.js';
+import { DynamicTrafficCollider, MountainTraffic } from './MountainTraffic.js';
 import { GraphicsConfig, GraphicsSettings, QualityPreset } from './GraphicsSettings.js';
 import { MultiplayerManager, MultiplayerSessionConfig, PeerSummary } from './MultiplayerManager.js';
+
+export interface ShaderPreset {
+  sunAngle: number;
+  lavenderStrength: number;
+  corduroyDepth: number;
+  trackDepth: number;
+  rockAmount: number;
+  wireframe: boolean;
+}
+
+export const DEFAULT_SHADER_PRESET: ShaderPreset = {
+  sunAngle: 128,
+  lavenderStrength: 0.9,
+  corduroyDepth: 1.25,
+  trackDepth: 1.3,
+  rockAmount: 0,
+  wireframe: false,
+};
+
+const SHADER_PRESET_STORAGE_KEY = 'resort-explorer-shader-preset-v1';
+
+export function loadShaderPreset(): ShaderPreset {
+  try {
+    const raw = window.localStorage.getItem(SHADER_PRESET_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_SHADER_PRESET };
+    return { ...DEFAULT_SHADER_PRESET, ...JSON.parse(raw) };
+  } catch {
+    return { ...DEFAULT_SHADER_PRESET };
+  }
+}
+
+export function saveShaderPreset(preset: ShaderPreset) {
+  try {
+    window.localStorage.setItem(SHADER_PRESET_STORAGE_KEY, JSON.stringify(preset));
+  } catch {
+    // Ignorar en modo privado sin cuota
+  }
+}
+
+export interface HudSnapshot {
+  isReady: boolean;
+  resortId: string;
+  resortName: string;
+  summitAltitude: number;
+  baseAltitude: number;
+  pistesCount: number;
+  liveWeatherText: string;
+  fps: number;
+  drawCalls: number;
+  mode: 'skier' | 'orbit';
+  cameraMode: SkierCameraMode;
+  riderMode: 'ski' | 'snowboard';
+  speedKmh: number;
+  altitudeMeters: number;
+  slopePercent: number;
+  pisteName: string;
+  pisteColor: string;
+  nearbyLiftName: string | null;
+  ridingLiftName: string | null;
+  jumpToast: string | null;
+  crashed: { reason: string; remainingSec: number } | null;
+  sessionDistanceKm: number;
+  sessionDropMeters: number;
+  sessionMaxSpeedKmh: number;
+  sessionRuns: number;
+  sessionTrackerEnabled: boolean;
+  mpStatusText: string;
+  mpStatusColor: string;
+  controlsHint: string;
+}
 
 export class SceneManager {
   private canvas: HTMLCanvasElement;
@@ -41,7 +111,42 @@ export class SceneManager {
   private currentFps = 60;
   private isPaused = false;
   private jumpToastTimer: number | null = null;
+  private dynamicTrafficBuffer: DynamicTrafficCollider[] = [];
   private clock = new THREE.Clock();
+  private hudEmitAccum = 0;
+  private lastNightState = false;
+  private onHudChange?: (snap: HudSnapshot) => void;
+  private hudSnapshot: HudSnapshot = {
+    isReady: false,
+    resortId: 'valdesqui',
+    resortName: 'Valdesquí',
+    summitAltitude: 2280,
+    baseAltitude: 1860,
+    pistesCount: 62,
+    liveWeatherText: '🌐 Nieve Polvo',
+    fps: 60,
+    drawCalls: 0,
+    mode: 'skier',
+    cameraMode: 'third_person',
+    riderMode: 'ski',
+    speedKmh: 0,
+    altitudeMeters: 1860,
+    slopePercent: 0,
+    pisteName: 'Base',
+    pisteColor: '#e2e8f0',
+    nearbyLiftName: null,
+    ridingLiftName: null,
+    jumpToast: null,
+    crashed: null,
+    sessionDistanceKm: 0,
+    sessionDropMeters: 0,
+    sessionMaxSpeedKmh: 0,
+    sessionRuns: 0,
+    sessionTrackerEnabled: true,
+    mpStatusText: '👥 Amigos',
+    mpStatusColor: '#bae6fd',
+    controlsHint: 'WASD / Flechas carvear · Shift/J saltar · Espacio frenar · R base',
+  };
 
   // Modo por defecto: esquiar; permite alternar a Vista Aérea para inspeccionar el terreno
   private mode: 'skier' | 'orbit' = 'skier';
@@ -52,13 +157,16 @@ export class SceneManager {
   private prevPointerX = 0;
   private prevPointerY = 0;
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, onHudChange?: (snap: HudSnapshot) => void) {
     this.canvas = canvas;
+    this.onHudChange = onHudChange;
 
-    // Proyección geoespacial inicial en escala real 1:1
+    // Proyección geoespacial inicial en escala real 1:1 (si ya hay estación activa)
     const resortData = ResortDataService.getActiveResort();
-    this.projection = new GeoProjection(resortData.longitude, resortData.latitude, 1.0);
-    if (resortData.bbox) {
+    this.projection = resortData
+      ? new GeoProjection(resortData.longitude, resortData.latitude, 1.0)
+      : new GeoProjection(-3.9745, 40.7997, 1.0);
+    if (resortData?.bbox) {
       this.projection.setBounds(resortData.bbox[0], resortData.bbox[1], resortData.bbox[2], resortData.bbox[3]);
     }
 
@@ -99,8 +207,10 @@ export class SceneManager {
     this.setupOrbitInputs();
     window.addEventListener('resize', this.onResize.bind(this));
 
-    // Inicializar mundo
-    this.initWorld();
+    // Inicializar mundo solo si ya hay una estación activa; si no, esperar a applyResortData()
+    if (resortData) {
+      this.initWorld(resortData);
+    }
 
     // Si viene ?resortId=, ?resort= o ?estacion= desde la app móvil o URL, cargar estación + DEM real
     const urlParams = new URLSearchParams(window.location.search);
@@ -109,7 +219,7 @@ export class SceneManager {
       ResortDataService.fetchFromBackend(resortParam).then((liveData) => {
         if (liveData) {
           this.applyResortData(liveData);
-        } else {
+        } else if (resortData) {
           this.applyResortData(resortData);
         }
       });
@@ -149,8 +259,7 @@ export class SceneManager {
     this.weather = new WeatherAtmosphere(this.scene, hemiLight, this.sunLight, bounceSnowLight);
   }
 
-  private initWorld() {
-    const resortData = ResortDataService.getActiveResort();
+  private initWorld(resortData: ResortDataPayload) {
 
     this.terrain = new ProceduralTerrain(2600, 2600, 340);
     this.scene.add(this.terrain.mesh);
@@ -158,6 +267,7 @@ export class SceneManager {
 
     this.pistes = new ProceduralPistes(this.terrain, this.projection, resortData.pistes);
     this.scene.add(this.pistes.group);
+    this.weather?.rebuildSlopeInfrastructure(this.terrain, this.pistes.getBakingData());
 
     this.lifts = new ProceduralLifts(this.terrain, this.projection, resortData.lifts, true);
     this.scene.add(this.lifts.group);
@@ -175,23 +285,22 @@ export class SceneManager {
     this.traffic = new MountainTraffic(this.terrain, this.projection, resortData.pistes);
     this.scene.add(this.traffic.group);
 
-    // Aplicar perfil gráfico inicial detectado según dispositivo
+    // Aplicar perfil gráfico inicial detectado según dispositivo + preset de shader guardado (10.18)
     this.applyGraphicsConfig(this.graphicsSettings.getConfig());
+    this.applyShaderPreset(loadShaderPreset());
 
     this.multiplayer = new MultiplayerManager((status, peerCount) => {
-      const badge = document.getElementById('mp-status-badge');
-      if (badge) {
-        if (status === 'connected') {
-          badge.textContent = peerCount > 0 ? `👥 ${peerCount + 1} en sala` : '🟢 Sala activa';
-          badge.style.color = '#34d399';
-        } else if (status === 'connecting') {
-          badge.textContent = '⏳ Conectando...';
-          badge.style.color = '#fbbf24';
-        } else {
-          badge.textContent = '👥 Amigos';
-          badge.style.color = '#bae6fd';
-        }
+      if (status === 'connected') {
+        this.hudSnapshot.mpStatusText = peerCount > 0 ? `👥 ${peerCount + 1} en sala` : '🟢 Sala activa';
+        this.hudSnapshot.mpStatusColor = '#34d399';
+      } else if (status === 'connecting') {
+        this.hudSnapshot.mpStatusText = '⏳ Conectando...';
+        this.hudSnapshot.mpStatusColor = '#fbbf24';
+      } else {
+        this.hudSnapshot.mpStatusText = '👥 Amigos';
+        this.hudSnapshot.mpStatusColor = '#bae6fd';
       }
+      this.onHudChange?.({ ...this.hudSnapshot });
     });
     this.scene.add(this.multiplayer.group);
     this.activeResortId = resortData.id;
@@ -210,6 +319,7 @@ export class SceneManager {
       initialSpawns.summitHeading
     );
     this.skier.respawnAtBase();
+    this.syncSkierColliders();
     this.skier.avatar.group.traverse((obj) => {
       if ((obj as THREE.Mesh).isMesh) {
         obj.castShadow = true;
@@ -227,22 +337,27 @@ export class SceneManager {
     });
     this.minimap.setResortData(resortData, this.projection, this.terrain);
 
-    const hint = document.getElementById('controls-hint');
-    if (hint) {
-      hint.textContent = 'WASD / Flechas carvear · Shift/J saltar · Espacio frenar · R base';
-    }
+    this.hudSnapshot.isReady = true;
+    this.hudSnapshot.controlsHint = 'WASD / Flechas carvear · Shift/J saltar · Espacio frenar · R base';
+    this.emitHud();
+  }
 
-    const loader = document.getElementById('loading-screen');
-    if (loader) {
-      loader.style.opacity = '0';
-      setTimeout(() => loader.remove(), 500);
-    }
+  private emitHud() {
+    this.onHudChange?.({ ...this.hudSnapshot });
   }
 
   public async applyResortData(data: ResortDataPayload) {
     ResortDataService.setActiveResort(data);
     this.activeResortId = data.id;
     this.activeResortName = data.name;
+
+    if (!this.terrain) {
+      this.projection = new GeoProjection(data.longitude, data.latitude, 1.0);
+      if (data.bbox) {
+        this.projection.setBounds(data.bbox[0], data.bbox[1], data.bbox[2], data.bbox[3]);
+      }
+      this.initWorld(data);
+    }
 
     // 1. Calcular el bounding box geográfico completo de TODA la estación (pistas + remontes)
     const bounds = this.computeFullGeoBounds(data);
@@ -304,13 +419,16 @@ export class SceneManager {
         spawns.summitHeading
       );
       this.skier.respawnAtBase();
+      this.syncSkierColliders();
     }
 
     if (this.minimap) {
       this.minimap.setResortData(data, this.projection, this.terrain);
     }
 
+    this.hudSnapshot.isReady = true;
     this.applyResortConfig({
+      id: data.id,
       name: data.name,
       summitAltitude: data.summit_altitude,
       baseAltitude: data.base_altitude,
@@ -329,12 +447,10 @@ export class SceneManager {
   }
 
   private updateLiveWeatherBadge(info: LiveWeatherInfo) {
-    const badge = document.getElementById('live-weather-badge');
-    if (!badge) return;
     const depthStr = info.snowDepthCm > 0 ? ` · ${info.snowDepthCm} cm` : '';
     const freshStr = info.snowfallTodayCm > 0.5 ? ` (+${info.snowfallTodayCm.toFixed(0)} cm hoy)` : '';
-    badge.textContent = `🌡️ ${info.temperatureC}°C · ❄️ ${info.snowConditionLabel}${depthStr}${freshStr} · 💨 ${info.windSpeedKmh} km/h`;
-    badge.style.display = 'inline-block';
+    this.hudSnapshot.liveWeatherText = `🌡️ ${info.temperatureC}°C · ❄️ ${info.snowConditionLabel}${depthStr}${freshStr} · 💨 ${info.windSpeedKmh} km/h`;
+    this.emitHud();
   }
 
   private computeFullGeoBounds(data: ResortDataPayload) {
@@ -502,15 +618,14 @@ export class SceneManager {
   }
 
   public applyResortConfig(config: ResortConfig) {
-    const titleEl = document.getElementById('resort-name');
-    const summitEl = document.getElementById('stat-summit');
-    const baseEl = document.getElementById('stat-base');
-    const pistesEl = document.getElementById('stat-pistes');
-
-    if (titleEl) titleEl.textContent = config.name;
-    if (summitEl) summitEl.textContent = `${config.summitAltitude.toLocaleString()} m`;
-    if (baseEl) baseEl.textContent = `${config.baseAltitude.toLocaleString()} m`;
-    if (pistesEl && config.pistesCount) pistesEl.textContent = `${config.pistesCount} trazados`;
+    if (config.id) this.hudSnapshot.resortId = config.id;
+    this.hudSnapshot.resortName = config.name;
+    this.hudSnapshot.summitAltitude = config.summitAltitude;
+    this.hudSnapshot.baseAltitude = config.baseAltitude;
+    if (config.pistesCount) {
+      this.hudSnapshot.pistesCount = config.pistesCount;
+    }
+    this.emitHud();
   }
 
   public setSkierInput(key: keyof SkierInputState, active: boolean) {
@@ -528,6 +643,22 @@ export class SceneManager {
         this.skier.respawnAtBase();
       }
     }
+  }
+
+  public getShaderPreset(): ShaderPreset {
+    return loadShaderPreset();
+  }
+
+  public applyShaderPreset(partial: Partial<ShaderPreset>): ShaderPreset {
+    const next: ShaderPreset = { ...loadShaderPreset(), ...partial };
+    saveShaderPreset(next);
+    this.setSunAngle(next.sunAngle);
+    this.setLavenderStrength(next.lavenderStrength);
+    this.setCorduroyDepth(next.corduroyDepth);
+    this.setTrackDepth(next.trackDepth);
+    this.setRockAmount(next.rockAmount);
+    this.setShaderWireframe(next.wireframe);
+    return next;
   }
 
   public setSunAngle(deg: number) {
@@ -603,6 +734,7 @@ export class SceneManager {
 
     if (this.vegetation) {
       this.vegetation.setLODCounts(cfg.treeCount, cfg.rockCount);
+      this.syncSkierColliders();
     }
 
     if (this.traffic) {
@@ -613,16 +745,16 @@ export class SceneManager {
     if (this.minimap) {
       this.minimap.setSessionTrailEnabled(trackerEnabled);
     }
-    document.querySelectorAll('.session-stat-item').forEach((el) => {
-      (el as HTMLElement).style.display = trackerEnabled ? 'flex' : 'none';
-    });
+    this.hudSnapshot.sessionTrackerEnabled = trackerEnabled;
 
     if (this.skier) {
       this.skier.setRiderMode(cfg.riderMode || 'ski', cfg.snowboardStance || 'regular');
+      this.hudSnapshot.riderMode = cfg.riderMode || 'ski';
     }
+    this.emitHud();
   }
 
-  public setWeatherMode(mode: WeatherMode) {
+  public setWeatherMode(mode: WeatherMode | 'night' | 'sunset') {
     if (!this.weather) return;
     this.weather.setRandomDynamic(mode === 'random');
 
@@ -636,7 +768,23 @@ export class SceneManager {
       this.weather.setPreset('sunny');
     } else if (mode === 'snow') {
       this.weather.setPreset('snow');
+    } else if (mode === 'night') {
+      this.weather.setPreset('night');
+    } else if (mode === 'sunset') {
+      this.weather.setPreset('sunset');
     }
+  }
+
+  private syncSkierColliders() {
+    if (!this.skier) return;
+    const vegColliders = this.vegetation ? this.vegetation.getColliders() : [];
+    const liftColliders = this.lifts ? this.lifts.getPylonColliders() : [];
+    const fenceSegs = this.pistes ? this.pistes.getFenceSegments() : [];
+    this.skier.setStaticColliders([...vegColliders, ...liftColliders], fenceSegs);
+  }
+
+  public recoverSkierCrash() {
+    this.skier?.recoverFromCrash();
   }
 
   public boardNearbyLift() {
@@ -697,18 +845,10 @@ export class SceneManager {
   public setMode(mode: 'skier' | 'orbit') {
     this.mode = mode;
     const isOrbit = mode === 'orbit';
-
-    const hint = document.getElementById('controls-hint');
-    if (hint) {
-      hint.textContent = isOrbit
-        ? 'Arrastra para rotar · Rueda/Pellizca para zoom'
-        : 'WASD / Flechas carvear · Shift/J saltar · Espacio frenar · R base';
-    }
-
-    const touchControls = document.getElementById('skier-touch-controls');
-    const telemetry = document.getElementById('skier-telemetry');
-    if (touchControls) touchControls.style.display = isOrbit ? 'none' : 'flex';
-    if (telemetry) telemetry.style.display = isOrbit ? 'none' : 'flex';
+    this.hudSnapshot.mode = mode;
+    this.hudSnapshot.controlsHint = isOrbit
+      ? 'Arrastra para rotar · Rueda/Pellizca para zoom'
+      : 'WASD / Flechas carvear · Shift/J saltar · Espacio frenar · R base';
 
     if (this.pistes) {
       this.pistes.setAerialHighlight(isOrbit);
@@ -727,6 +867,7 @@ export class SceneManager {
         this.skier.audio.start();
       }
     }
+    this.emitHud();
   }
 
   private setupOrbitInputs() {
@@ -788,12 +929,8 @@ export class SceneManager {
       this.currentFps = Math.round(this.fpsFrames / this.fpsAccum);
       this.fpsFrames = 0;
       this.fpsAccum = 0;
-      const fpsEl = document.getElementById('graphics-fps-val');
-      if (fpsEl) fpsEl.textContent = `${this.currentFps} FPS`;
-      const shaderFpsEl = document.getElementById('shader-hud-fps');
-      if (shaderFpsEl) shaderFpsEl.textContent = String(this.currentFps);
-      const shaderCallsEl = document.getElementById('shader-hud-calls');
-      if (shaderCallsEl) shaderCallsEl.textContent = String(this.renderer.info.render.calls);
+      this.hudSnapshot.fps = this.currentFps;
+      this.hudSnapshot.drawCalls = this.renderer.info.render.calls;
     }
 
     if (this.isPaused) {
@@ -808,9 +945,12 @@ export class SceneManager {
       this.traffic.update(delta);
     }
 
+    let forceEmitHud = false;
+
     if (this.mode === 'skier' && this.skier) {
-      const telemetry = this.skier.update(delta, this.camera);
-      if ((telemetry.ridingLiftName && !telemetry.isDragLift) || !this.skier.isGrounded) {
+      const dynamicColliders = this.traffic ? this.traffic.getDynamicColliders(this.dynamicTrafficBuffer) : [];
+      const telemetry = this.skier.update(delta, this.camera, dynamicColliders);
+      if ((telemetry.ridingLiftName && !telemetry.isDragLift) || !this.skier.isGrounded || telemetry.crashed) {
         this.terrain?.breakLiveTrack();
       } else {
         this.terrain?.pushLiveTrackPoint(
@@ -844,92 +984,50 @@ export class SceneManager {
         this.multiplayer.update(delta);
         this.minimap?.setRemotePeers(this.multiplayer.getPeersForUI());
       }
-      const speedEl = document.getElementById('skier-speed');
-      const altEl = document.getElementById('skier-alt');
-      if (speedEl) speedEl.textContent = `${telemetry.speedKmh} km/h`;
-      if (altEl) altEl.textContent = `${telemetry.altitudeMeters.toLocaleString()} m`;
 
-      const sessionDistEl = document.getElementById('session-dist');
-      const sessionDropEl = document.getElementById('session-drop');
-      const sessionMaxEl = document.getElementById('session-max');
-      const sessionRunsEl = document.getElementById('session-runs');
-      if (sessionDistEl) sessionDistEl.textContent = `${telemetry.sessionDistanceKm.toFixed(2)} km`;
-      if (sessionDropEl) sessionDropEl.textContent = `${telemetry.sessionDropMeters} m`;
-      if (sessionMaxEl) sessionMaxEl.textContent = `${telemetry.sessionMaxSpeedKmh} km/h`;
-      if (sessionRunsEl) sessionRunsEl.textContent = `${telemetry.sessionRuns}`;
+      this.hudSnapshot.speedKmh = telemetry.speedKmh;
+      this.hudSnapshot.altitudeMeters = telemetry.altitudeMeters;
+      this.hudSnapshot.slopePercent = telemetry.slopePercent;
+      this.hudSnapshot.sessionDistanceKm = telemetry.sessionDistanceKm;
+      this.hudSnapshot.sessionDropMeters = telemetry.sessionDropMeters;
+      this.hudSnapshot.sessionMaxSpeedKmh = telemetry.sessionMaxSpeedKmh;
+      this.hudSnapshot.sessionRuns = telemetry.sessionRuns;
+      this.hudSnapshot.cameraMode = telemetry.cameraMode;
+      this.hudSnapshot.riderMode = telemetry.riderMode;
+      this.hudSnapshot.nearbyLiftName = telemetry.nearbyLiftName;
+      this.hudSnapshot.ridingLiftName = telemetry.ridingLiftName;
 
-      const camBtn = document.getElementById('btn-camera-mode');
-      if (camBtn) {
-        const camLabels = {
-          third_person: '🎥 3ª Persona (C)',
-          first_person: '🥽 1ª Persona (C)',
-          cinematic: '🎬 Cine (C)',
-        };
-        const nextLabel = camLabels[telemetry.cameraMode];
-        if (camBtn.textContent !== nextLabel) camBtn.textContent = nextLabel;
+      const prevCrashed = Boolean(this.hudSnapshot.crashed);
+      this.hudSnapshot.crashed = telemetry.crashed;
+      if (prevCrashed !== Boolean(telemetry.crashed)) {
+        forceEmitHud = true;
       }
 
-      const riderBtn = document.getElementById('btn-rider-mode');
-      if (riderBtn) {
-        const nextRiderLabel = telemetry.riderMode === 'snowboard' ? '🏂 Snowboard' : '⛷️ Esquí';
-        if (riderBtn.textContent !== nextRiderLabel) riderBtn.textContent = nextRiderLabel;
-      }
-
-      const pisteBadge = document.getElementById('piste-hud-badge');
-      const pisteDot = document.getElementById('piste-hud-dot');
-      const pisteText = document.getElementById('piste-hud-text');
-      if (pisteBadge && pisteDot && pisteText && this.pistes) {
+      if (this.pistes) {
         if (telemetry.ridingLiftName) {
-          pisteDot.style.background = '#38bdf8';
-          pisteText.textContent = `🚡 ${telemetry.ridingLiftName} · ${telemetry.slopePercent}%`;
+          this.hudSnapshot.pisteColor = '#38bdf8';
+          this.hudSnapshot.pisteName = `🚡 ${telemetry.ridingLiftName}`;
         } else {
           const activePiste = this.pistes.getPisteAt(this.skier.position.x, this.skier.position.z);
           if (activePiste) {
             const hex = `#${activePiste.color.toString(16).padStart(6, '0')}`;
-            pisteDot.style.background = hex === '#0f172a' ? '#94a3b8' : hex;
-            pisteText.textContent = `${activePiste.name} · ${telemetry.slopePercent}%`;
+            this.hudSnapshot.pisteColor = hex === '#0f172a' ? '#94a3b8' : hex;
+            this.hudSnapshot.pisteName = activePiste.name;
           } else {
-            pisteDot.style.background = '#e2e8f0';
-            pisteText.textContent = `Fuera de pista · ${telemetry.slopePercent}%`;
+            this.hudSnapshot.pisteColor = '#e2e8f0';
+            this.hudSnapshot.pisteName = 'Fuera de pista';
           }
         }
       }
 
       if (telemetry.jumpCompleted) {
-        const jumpToast = document.getElementById('jump-toast');
-        if (jumpToast) {
-          jumpToast.textContent = `🚀 +${telemetry.jumpCompleted.airTimeSec}s AIRE · ${telemetry.jumpCompleted.distanceMeters} m`;
-          jumpToast.style.display = 'block';
-          if (this.jumpToastTimer) window.clearTimeout(this.jumpToastTimer);
-          this.jumpToastTimer = window.setTimeout(() => {
-            jumpToast.style.display = 'none';
-          }, 2200);
-        }
-      }
-
-      const touchControls = document.getElementById('skier-touch-controls');
-      if (touchControls) {
-        touchControls.style.display = telemetry.ridingLiftName ? 'none' : 'flex';
-      }
-
-      const liftBanner = document.getElementById('lift-action-banner');
-      const liftBannerText = document.getElementById('lift-banner-text');
-      const btnBoardLift = document.getElementById('btn-board-lift');
-      const btnSkipLift = document.getElementById('btn-skip-lift');
-      if (liftBanner && liftBannerText && btnBoardLift && btnSkipLift) {
-        if (telemetry.ridingLiftName) {
-          liftBanner.style.display = 'flex';
-          liftBannerText.textContent = `Subiendo en ${telemetry.ridingLiftName}...`;
-          btnBoardLift.style.display = 'none';
-          btnSkipLift.style.display = 'inline-block';
-        } else if (telemetry.nearbyLiftName) {
-          liftBanner.style.display = 'flex';
-          liftBannerText.textContent = `Remonte: ${telemetry.nearbyLiftName}`;
-          btnBoardLift.style.display = 'inline-block';
-          btnSkipLift.style.display = 'none';
-        } else {
-          liftBanner.style.display = 'none';
-        }
+        this.hudSnapshot.jumpToast = `🚀 +${telemetry.jumpCompleted.airTimeSec}s AIRE · ${telemetry.jumpCompleted.distanceMeters} m`;
+        forceEmitHud = true;
+        if (this.jumpToastTimer) window.clearTimeout(this.jumpToastTimer);
+        this.jumpToastTimer = window.setTimeout(() => {
+          this.hudSnapshot.jumpToast = null;
+          this.emitHud();
+        }, 2200);
       }
     } else if (this.mode === 'orbit') {
       if (!this.isPointerDown) {
@@ -943,10 +1041,22 @@ export class SceneManager {
       const skierPos = this.mode === 'skier' && this.skier ? this.skier.position : undefined;
       const skierHeading = this.mode === 'skier' && this.skier ? this.skier.heading : 0;
       this.weather.update(delta, this.camera.position, skierPos, skierHeading);
+      const nightActive = this.weather.isNightActive();
+      if (nightActive !== this.lastNightState) {
+        this.lastNightState = nightActive;
+        this.lifts?.setNightMode(nightActive);
+        this.pois?.setNightMode(nightActive);
+      }
       if (this.skier) {
         const precip = this.weather.getPrecipitationLevel();
         this.skier.audio.setWeatherAmbience(precip.snow, precip.rain);
       }
+    }
+
+    this.hudEmitAccum += delta;
+    if (forceEmitHud || this.hudEmitAccum >= 0.06) {
+      this.hudEmitAccum = 0;
+      this.emitHud();
     }
 
     this.renderer.render(this.scene, this.camera);
