@@ -118,6 +118,8 @@ export class SkierController {
   private cameraShake = 0;
   private recoveryGraceSec = 0;
   private offPisteEdgeStress = 0;
+  private sustainedTurnSec = 0;
+  private lastSteerSign = 0;
 
   private readonly colliderCellSize = 28;
   private staticCircleGrid: Map<string, WorldCircleCollider[]> = new Map();
@@ -835,19 +837,31 @@ export class SkierController {
 
     // 2. Dirección de giro fluida (carving steering con inercia suave)
     const rawSteer = (this.input.left ? 1 : 0) - (this.input.right ? 1 : 0);
-    this.smoothedSteer = THREE.MathUtils.lerp(this.smoothedSteer, rawSteer, 1 - Math.exp(-9.5 * clampedDt));
+    this.smoothedSteer = THREE.MathUtils.lerp(this.smoothedSteer, rawSteer, 1 - Math.exp(-6.5 * clampedDt));
     const steerInput = this.smoothedSteer;
     const horizSpeed = Math.hypot(this.velocity.x, this.velocity.z);
     const turnRate = (1.65 + Math.min(1.0, horizSpeed / 18) * 0.45) * (this.input.brake ? 1.25 : 1.0);
     this.heading += steerInput * turnRate * clampedDt;
+
+    // Duración del giro sostenido en la misma dirección:
+    // - Giros cortos (slalom rápido): `sustainedTurnSec` se mantiene bajo -> conserva inercia y acelera en la línea de caída.
+    // - Giros anchos/sostenidos: `sustainedTurnSec` crece -> mayor rozamiento de canto y reducción de velocidad.
+    const steerSign = Math.abs(rawSteer) > 0.1 ? Math.sign(rawSteer) : 0;
+    if (steerSign !== 0 && steerSign === this.lastSteerSign && horizSpeed > 2.5) {
+      this.sustainedTurnSec = Math.min(2.5, this.sustainedTurnSec + clampedDt);
+    } else {
+      this.sustainedTurnSec = Math.max(0, this.sustainedTurnSec - clampedDt * 3.5);
+    }
+    if (steerSign !== 0) {
+      this.lastSteerSign = steerSign;
+    }
 
     const forward = new THREE.Vector3(Math.sin(this.heading), 0, Math.cos(this.heading));
     const right = new THREE.Vector3(forward.z, 0, -forward.x);
 
     // 3. Física de gravedad, agarre de cantos y resistencia aerodinámica
     if (this.isGrounded) {
-      // Aceleración gravitatoria proyectada sobre la pendiente (g = 11.5 m/s² ajustada a escala jugable)
-      const gravity = 11.5;
+      const gravity = 7.2;
       const slopeAccelX = -gradX * gravity;
       const slopeAccelZ = -gradZ * gravity;
 
@@ -858,16 +872,22 @@ export class SkierController {
       const vForward = this.velocity.x * forward.x + this.velocity.z * forward.z;
       const vRight = this.velocity.x * right.x + this.velocity.z * right.z;
 
-      // Agarre lateral de cantos (carving grip): redirige energía lateral hacia adelante
+      // Agarre lateral de cantos sin generar energía artificial extra
       const baseGrip = this.riderMode === 'snowboard' ? 6.2 : 7.5;
       const edgeGrip = this.input.brake ? 2.6 : baseGrip;
       const retainedRight = vRight * Math.exp(-edgeGrip * clampedDt);
-      const redirectedForward = vForward + Math.abs(vRight - retainedRight) * (this.input.brake ? 0.05 : 0.45);
+      const wideTurnFactor = Math.max(0, Math.min(1, (this.sustainedTurnSec - 0.35) / 1.1));
+      const redirectRatio = this.input.brake ? 0.04 : THREE.MathUtils.lerp(0.22, 0.04, wideTurnFactor);
+      const totalIncomingSpeed = Math.hypot(vForward, vRight);
+      const rawRedirected = vForward + Math.abs(vRight - retainedRight) * redirectRatio;
+      const redirectedForward =
+        vForward >= 0 ? Math.min(totalIncomingSpeed, rawRedirected) : rawRedirected;
 
-      // Fricción de nieve modulada por el parte meteorológico real + resistencia aerodinámica
-      const snowDrag = (this.input.brake ? 2.4 : this.input.tuck ? 0.04 : 0.08) * this.snowFrictionMultiplier;
-      const aeroDrag = (this.input.tuck ? 0.008 : 0.015) * horizSpeed;
-      const totalFriction = snowDrag + aeroDrag;
+      // Fricción de nieve + rozamiento de canto en giros anchos + resistencia aerodinámica
+      const baseSnowDrag = (this.input.brake ? 2.4 : this.input.tuck ? 0.022 : 0.042) * this.snowFrictionMultiplier;
+      const carveDrag = Math.abs(steerInput) * (0.008 + wideTurnFactor * 0.11);
+      const aeroDrag = (this.input.tuck ? 0.0032 : 0.0052) * horizSpeed;
+      const totalFriction = baseSnowDrag + carveDrag + aeroDrag;
 
       const finalForward = redirectedForward * Math.exp(-totalFriction * clampedDt);
       this.velocity.x = forward.x * finalForward + right.x * retainedRight;
@@ -875,8 +895,8 @@ export class SkierController {
 
       // Empuje suave inicial si está parado en llano y pulsa avanzar (W/Up)
       if (this.input.tuck && horizSpeed < 6) {
-        this.velocity.x += forward.x * 5.0 * clampedDt;
-        this.velocity.z += forward.z * 5.0 * clampedDt;
+        this.velocity.x += forward.x * 4.5 * clampedDt;
+        this.velocity.z += forward.z * 4.5 * clampedDt;
       }
     } else {
       // En el aire: gravedad vertical y mínima resistencia
@@ -986,7 +1006,7 @@ export class SkierController {
     }
 
     // 5. Animar avatar (orientación a la pendiente, canteo, huevo, contra-rotación y hockey stop)
-    const targetRoll = -steerInput * Math.min(0.55, newHorizSpeed * 0.035);
+    const targetRoll = -steerInput * Math.min(0.35, newHorizSpeed * 0.035);
     const targetCrouch = this.input.tuck ? 1.0 : this.input.brake ? 0.35 : 0.1;
     const targetSkid = this.input.brake ? (steerInput !== 0 ? steerInput * 0.95 : 0.85) : 0;
 
