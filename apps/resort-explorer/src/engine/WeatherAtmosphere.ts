@@ -695,7 +695,7 @@ export class WeatherAtmosphere {
     }
 
     // En Vista Aérea lejana, atenuar la niebla para ver toda la montaña nítida
-    const effectiveFogDensity = this.isAerialView ? Math.min(0.00010, s.fogDensity * 0.20) : s.fogDensity;
+    const effectiveFogDensity = this.isAerialView ? Math.min(0.00010, s.fogDensity * 0.20) : s.fogDensity * 1.12;
 
     const fog = this.scene.fog as THREE.FogExp2 | null;
     if (fog) {
