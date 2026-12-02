@@ -515,7 +515,7 @@ export function createAlpineSnowMaterial(
          float shadowAmt = 1.0 - smoothstep(0.04, 0.44, directLuma);
 
          reflectedLight.directDiffuse *= vec3(1.025, 1.01, 0.99);
-         vec3 lavBoost = mix(vec3(1.0), vec3(0.83, 0.88, 1.15), clamp(uLavenderStrength, 0.0, 1.5));
+         vec3 lavBoost = mix(vec3(1.0), vec3(1.03, 0.92, 1.12), clamp(uLavenderStrength, 0.0, 1.5));
          reflectedLight.indirectDiffuse *= mix(vec3(1.0), lavBoost, shadowAmt);
 
          float wrap = smoothstep(-0.38, 0.52, sunDot) * 0.065;

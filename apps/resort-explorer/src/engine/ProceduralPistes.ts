@@ -393,17 +393,16 @@ export class ProceduralPistes {
     }
 
     // Redes naranjas unicamente en los limites exteriores expuestos (nunca en medio de dos pistas)
-    const isMajorExposed =
-      piste.difficulty === 'intermediate' ||
-      piste.difficulty === 'advanced' ||
-      piste.difficulty === 'expert' ||
-      /bola|tubo|valdemart/i.test(piste.name);
+    // const isMajorExposed =
+    //   piste.difficulty === 'intermediate' ||
+    //   piste.difficulty === 'advanced' ||
+    //   piste.difficulty === 'expert';
     const defaultSide: 1 | -1 = /valdemart/i.test(piste.name) ? -1 : 1;
 
-    if (isMajorExposed && nLen >= 24) {
+    if (nLen >= 24) {
       const strip: THREE.Vector3[] = [];
       const iStart = adjStart;
-      const iEndExp = Math.floor(nLen * 0.72);
+      const iEndExp = Math.floor(nLen * 0.8);
 
       const flushStrip = () => {
         if (strip.length >= 2) netStrips.push(strip.slice());

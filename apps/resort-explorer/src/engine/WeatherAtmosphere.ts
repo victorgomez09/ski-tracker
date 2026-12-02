@@ -161,8 +161,8 @@ export class WeatherAtmosphere {
             vec3 col = mix(uHorizonColor, uMidColor, smoothstep(0.0, 0.22, h));
             col = mix(col, uZenithColor, smoothstep(0.18, 0.72, h));
             float sunDot = max(dot(dir, normalize(uSunDir)), 0.0);
-            col += uSunGlow * pow(sunDot, 10.0) * 0.12;
-            col += uSunGlow * pow(sunDot, 160.0) * 0.28;
+            col += uSunGlow * pow(sunDot, 10.0) * 0.09;
+            col += uSunGlow * pow(sunDot, 160.0) * 0.16;
             gl_FragColor = vec4(col, 1.0);
             #include <tonemapping_fragment>
             #include <colorspace_fragment>
@@ -577,25 +577,25 @@ export class WeatherAtmosphere {
 
     if (preset === 'snow') {
       return {
-        bgColor: new THREE.Color(0xcbd5e1),
-        skyZenith: new THREE.Color(0x9fb0c7),
-        skyMid: new THREE.Color(0xcbd5e1),
-        skyHorizon: new THREE.Color(0xdbe3ed),
-        sunGlow: new THREE.Color(0xe2e8f0),
-        fogColor: new THREE.Color(0xdbe3ed),
+        bgColor: new THREE.Color(0xd8d2e3),
+        skyZenith: new THREE.Color(0xb9b0ce),
+        skyMid: new THREE.Color(0xd4cbe0),
+        skyHorizon: new THREE.Color(0xe5dfea),
+        sunGlow: new THREE.Color(0xf1e8f2),
+        fogColor: new THREE.Color(0xded7e7),
         fogDensity: 0.00105,
-        hemiSkyColor: new THREE.Color(0xeef2f7),
-        hemiGroundColor: new THREE.Color(0x94a3b8),
-        hemiIntensity: 1.15,
-        sunColor: new THREE.Color(0xf8fafc),
-        sunIntensity: 0.85,
+        hemiSkyColor: new THREE.Color(0xece5f3),
+        hemiGroundColor: new THREE.Color(0xa6a0bd),
+        hemiIntensity: 1.25,
+        sunColor: new THREE.Color(0xe5dff0),
+        sunIntensity: 0.58,
         sunDir: this.computeSunDirFromAngle(this.sunAngleDeg, 28.0),
-        bounceColor: new THREE.Color(0xe2e8f0),
-        bounceIntensity: 0.2,
+        bounceColor: new THREE.Color(0xd7c9ed),
+        bounceIntensity: 0.28,
         headlampIntensity: 0,
         snowOpacity: 0.88,
         rainOpacity: 0,
-        glitterIntensity: 0.15,
+        glitterIntensity: 0.08,
       };
     }
 
@@ -647,27 +647,27 @@ export class WeatherAtmosphere {
       };
     }
 
-    // 'sunny' (Estética Alpina Sierra de Guadarrama)
+    // Luz diurna difusa con rebote lavanda sobre la nieve.
     return {
-      bgColor: new THREE.Color(0xdce0f0),
-      skyZenith: new THREE.Color(0x8fa6d6),
-      skyMid: new THREE.Color(0xd0d4ea),
-      skyHorizon: new THREE.Color(0xe5e6f3),
-      sunGlow: new THREE.Color(0xfff5e4),
-      fogColor: new THREE.Color(0xdce0f0),
-      fogDensity: 0.00048,
-      hemiSkyColor: new THREE.Color(0xe4ecff),
-      hemiGroundColor: new THREE.Color(0x7b8db8),
-      hemiIntensity: 1.02,
-      sunColor: new THREE.Color(0xfff4e4),
-      sunIntensity: 1.72,
+      bgColor: new THREE.Color(0xd8d2e3),
+      skyZenith: new THREE.Color(0xb9b0ce),
+      skyMid: new THREE.Color(0xd4cbe0),
+      skyHorizon: new THREE.Color(0xe7e0eb),
+      sunGlow: new THREE.Color(0xf4eaf0),
+      fogColor: new THREE.Color(0xe2dbe9),
+      fogDensity: 0.00052,
+      hemiSkyColor: new THREE.Color(0xece5f3),
+      hemiGroundColor: new THREE.Color(0xa6a0bd),
+      hemiIntensity: 1.18,
+      sunColor: new THREE.Color(0xe5dff0),
+      sunIntensity: 0.82,
       sunDir: this.computeSunDirFromAngle(this.sunAngleDeg, 22.5),
-      bounceColor: new THREE.Color(0xdce6fa),
-      bounceIntensity: 0.0,
+      bounceColor: new THREE.Color(0xd7c9ed),
+      bounceIntensity: 0.24,
       headlampIntensity: 0,
       snowOpacity: 0,
       rainOpacity: 0,
-      glitterIntensity: 1.0,
+      glitterIntensity: 0.28,
     };
   }
 
@@ -826,14 +826,20 @@ export class WeatherAtmosphere {
       this.targetState.sunIntensity = 1.05;
       this.targetState.glitterIntensity = 0.2;
     } else if (isOvercast) {
-      this.targetState.bgColor.setHex(0xc4d4e4);
-      this.targetState.skyZenith.setHex(0x96abc4);
-      this.targetState.skyMid.setHex(0xc5d2e2);
-      this.targetState.skyHorizon.setHex(0xd6e1ed);
-      this.targetState.fogColor.setHex(0xd6e1ed);
+      this.targetState.bgColor.setHex(0xd8d2e3);
+      this.targetState.skyZenith.setHex(0xb9b0ce);
+      this.targetState.skyMid.setHex(0xd4cbe0);
+      this.targetState.skyHorizon.setHex(0xe5dfea);
+      this.targetState.fogColor.setHex(0xded7e7);
       this.targetState.fogDensity = 0.00052;
-      this.targetState.sunIntensity = 1.15;
-      this.targetState.glitterIntensity = 0.35;
+      this.targetState.hemiSkyColor.setHex(0xece5f3);
+      this.targetState.hemiGroundColor.setHex(0xa6a0bd);
+      this.targetState.hemiIntensity = 1.22;
+      this.targetState.sunColor.setHex(0xe5dff0);
+      this.targetState.sunIntensity = 0.58;
+      this.targetState.bounceColor.setHex(0xd7c9ed);
+      this.targetState.bounceIntensity = 0.28;
+      this.targetState.glitterIntensity = 0.08;
     }
   }
 
