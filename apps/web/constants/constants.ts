@@ -17,7 +17,7 @@ const resolveDevHost = (): string => {
 
 const DEV_HOST = resolveDevHost();
 
-export const API_BASE_URL = `http://${DEV_HOST}:8082/api/v1`;
-// export const API_BASE_URL = "https://api-ski-tracker.viti-tech.es/api/v1";
+// export const API_BASE_URL = `http://${DEV_HOST}:8082/api/v1`;
+export const API_BASE_URL = "https://api-ski-tracker.viti-tech.es/api/v1";
 export const EXPLORER_URL = `http://${DEV_HOST}:5174`;
 // export const EXPLORER_URL = "https://explorer-ski-tracker.viti-tech.es";
