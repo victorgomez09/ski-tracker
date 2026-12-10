@@ -1,20 +1,16 @@
 import React from 'react';
-import { StyleSheet, Text, View, TouchableOpacity, Platform } from 'react-native';
+import { StyleSheet, Text, View, TouchableOpacity } from 'react-native';
 import { Flag, Clock } from 'lucide-react-native';
 import { BORDER_RADIUS, SHADOWS, SPACING, useThemeColors } from '../../constants/theme';
 import { MeetingPoint } from '../../models/meeting-point.model';
 
-let MarkerComponent: any = View;
-if (Platform.OS !== 'web') {
-    MarkerComponent = require('@maplibre/maplibre-react-native').Marker;
-}
-
 interface MeetingPointMarkerProps {
     point: MeetingPoint;
     onPress: (point: MeetingPoint) => void;
+    renderNativeMarker?: (content: React.ReactElement, point: MeetingPoint) => React.ReactElement;
 }
 
-export const MeetingPointMarker: React.FC<MeetingPointMarkerProps> = ({ point, onPress }) => {
+export const MeetingPointMarker: React.FC<MeetingPointMarkerProps> = ({ point, onPress, renderNativeMarker }) => {
     const colors = useThemeColors();
 
     if (!point.latitude || !point.longitude) {
@@ -48,19 +44,7 @@ export const MeetingPointMarker: React.FC<MeetingPointMarkerProps> = ({ point, o
         </TouchableOpacity>
     );
 
-    if (Platform.OS === 'web') {
-        // On web, React-Map-GL Marker wrapper is rendered by the parent map component or custom marker
-        return content;
-    }
-
-    return (
-        <MarkerComponent
-            id={`meeting-point-${point.id}`}
-            lngLat={[point.longitude, point.latitude]}
-        >
-            {content}
-        </MarkerComponent>
-    );
+    return renderNativeMarker ? renderNativeMarker(content, point) : content;
 };
 
 const styles = StyleSheet.create({

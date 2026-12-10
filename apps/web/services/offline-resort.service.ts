@@ -3,6 +3,7 @@ import { Platform } from 'react-native';
 import api from '../interceptor/api';
 import { API_BASE_URL } from '../constants/constants';
 import { OfflineResortPack, ResortDetail } from '../models/ski-resort.model';
+import type { LngLatBounds } from '@maplibre/maplibre-react-native';
 
 const STORAGE_INDEX_KEY = 'offline_resorts_index';
 const STORAGE_PREFIX = 'offline_resort_';
@@ -208,7 +209,7 @@ class OfflineResortManager {
                 const pack: OfflineResortPack = JSON.parse(raw);
                 if (pack.tilePackName && Platform.OS !== 'web') {
                     try {
-                        const { OfflineManager } = require('@maplibre/maplibre-react-native');
+                        const { OfflineManager } = await import('@maplibre/maplibre-react-native');
                         await OfflineManager.deletePack(pack.tilePackName);
                     } catch (err) {
                         console.warn('Could not delete MapLibre tile pack:', err);
@@ -277,11 +278,8 @@ class OfflineResortManager {
         // 2. Download map tiles via MapLibre OfflineManager on Native
         if (Platform.OS !== 'web' && mapStyleUrl) {
             try {
-                const { OfflineManager } = require('@maplibre/maplibre-react-native');
-                const bounds: [[number, number], [number, number]] = [
-                    [bbox[0], bbox[1]], // [minLon, minLat]
-                    [bbox[2], bbox[3]], // [maxLon, maxLat]
-                ];
+                const { OfflineManager } = await import('@maplibre/maplibre-react-native');
+                const bounds: LngLatBounds = [bbox[0], bbox[1], bbox[2], bbox[3]];
 
                 await new Promise<void>((resolve, reject) => {
                     const progressListener = (_pack: any, status: any) => {

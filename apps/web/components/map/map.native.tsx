@@ -2315,6 +2315,14 @@ export default function InteractiveSkiMapNative() {
                         key={point.id}
                         point={point}
                         onPress={(p) => setSelectedMeetingPoint(p)}
+                        renderNativeMarker={(content, p) => (
+                            <NativeMarker
+                                id={`meeting-point-${p.id}`}
+                                lngLat={[p.longitude, p.latitude]}
+                            >
+                                {content}
+                            </NativeMarker>
+                        )}
                     />
                 ))}
             </NativeMap>
