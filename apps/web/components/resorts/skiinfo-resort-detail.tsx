@@ -57,8 +57,11 @@ import { ACTIVITY_CONFIGS, ActivityType } from '../../models/activity.model';
 import { Piste, Resort, ResortDetail } from '../../models/ski-resort.model';
 import { WeatherForecast, WeatherModelId, WEATHER_MODELS } from '../../models/weather.model';
 import { getWindDirectionInfo, SPAIN_ANDORRA_RESORTS } from '../../services/snow-forecast.service';
+import { getLiftStats } from '../../utils/lift-stats';
+import { groupPistesForDirectory, isLikelyHash } from '../../utils/piste-directory';
 import { ResortLogo } from './resort-logo';
 
+export { isLikelyHash } from '../../utils/piste-directory';
 export type SkiinfoTab = 'snow' | 'pistes' | 'weather' | 'community';
 export type DifficultyFilterKey = 'all' | 'novice' | 'easy' | 'intermediate' | 'advanced';
 
@@ -131,12 +134,6 @@ export const getPisteDifficultyMeta = (difficulty?: string) => {
     badgeBg: '#f1f5f9',
     badgeText: '#475569',
   };
-};
-
-export const isLikelyHash = (str?: string): boolean => {
-  if (!str) return false;
-  const clean = str.trim().replace(/^pista\s*#?/i, '').trim();
-  return /^[a-f0-9]{16,64}$/i.test(clean);
 };
 
 export const hasNamedPiste = (piste: Piste): boolean => {
@@ -510,6 +507,15 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
     return allPistes.filter((p) => !hasNamedPiste(p));
   }, [allPistes]);
 
+  const groupedAllPistes = useMemo(
+    () => groupPistesForDirectory(allPistes),
+    [allPistes],
+  );
+  const groupedNamedPistes = useMemo(
+    () => groupPistesForDirectory(namedPistes),
+    [namedPistes],
+  );
+
   // Display base: prefer official/named pistes unless user chooses to include links or resort has only unnamed pistes
   const displayBasePistes = useMemo(() => {
     if (showUnnamedLinks || namedPistes.length === 0) {
@@ -518,15 +524,30 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
     return namedPistes;
   }, [allPistes, namedPistes, showUnnamedLinks]);
 
+  const groupedDisplayPistes = useMemo(
+    () => groupPistesForDirectory(displayBasePistes),
+    [displayBasePistes],
+  );
+  const directoryDifficultyCounts = useMemo(() => {
+    const count = (difficulty: DifficultyFilterKey) => groupedDisplayPistes.filter(
+      (group) => group.some((piste) => getPisteDifficultyMeta(piste.Difficulty).key === difficulty),
+    ).length;
+    return {
+      novice: count('novice'),
+      easy: count('easy'),
+      intermediate: count('intermediate'),
+      advanced: count('advanced'),
+    };
+  }, [groupedDisplayPistes]);
+
   const filteredPistes = useMemo(() => {
     // When actively searching with text, search across all pistes so nothing is missed
-    const source = pisteSearchQuery.trim() ? allPistes : displayBasePistes;
+    const source = pisteSearchQuery.trim() ? groupedAllPistes : groupedDisplayPistes;
 
-    return source.filter((piste) => {
+    return source.filter((group) => {
       // 1. Difficulty filter
       if (selectedDifficultyFilter !== 'all') {
-        const meta = getPisteDifficultyMeta(piste.Difficulty);
-        if (meta.key !== selectedDifficultyFilter) {
+        if (!group.some((piste) => getPisteDifficultyMeta(piste.Difficulty).key === selectedDifficultyFilter)) {
           return false;
         }
       }
@@ -534,16 +555,18 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
       // 2. Search query filter
       if (pisteSearchQuery.trim()) {
         const q = pisteSearchQuery.toLowerCase().trim();
-        const name = getPisteName(piste).toLowerCase();
-        const ref = (piste.Tags?.ref || piste.Tags?.['piste:ref'] || '').toLowerCase();
-        if (!name.includes(q) && !ref.includes(q)) {
+        if (!group.some((piste) => {
+          const name = getPisteName(piste).toLowerCase();
+          const ref = String(piste.Tags?.ref || piste.Tags?.['piste:ref'] || '').toLowerCase();
+          return name.includes(q) || ref.includes(q);
+        })) {
           return false;
         }
       }
 
       return true;
     });
-  }, [allPistes, displayBasePistes, selectedDifficultyFilter, pisteSearchQuery]);
+  }, [groupedAllPistes, groupedDisplayPistes, selectedDifficultyFilter, pisteSearchQuery]);
 
   // Horizontal scroll references & handlers (wheel, drag & buttons on Web & Mobile)
   const hourlyScrollRef = useRef<ScrollView>(null);
@@ -755,20 +778,12 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
           advanced: 0,
         };
 
-    const totalLifts = (resort as Resort).total_lifts ?? lifts.length ?? 0;
-    const totalPistes =
+    const { totalLifts, liftTypeCounts } = getLiftStats(liftsType, (resort as Resort).total_lifts, lifts);
+    const totalPistes = namedPistes.length > 0 ? groupedNamedPistes.length : (
       (resort as Resort).total_pistes ??
-      difficultyCounts.novice + difficultyCounts.easy + difficultyCounts.intermediate + difficultyCounts.advanced;
+      difficultyCounts.novice + difficultyCounts.easy + difficultyCounts.intermediate + difficultyCounts.advanced
+    );
     const totalKm = (resort as Resort).distance_km ?? 0;
-
-    const liftTypeCounts: Record<string, number> = {};
-    if (liftsType) {
-      Object.entries(liftsType).forEach(([type, data]: [string, any]) => {
-        if (data && typeof data.count === 'number' && data.count > 0) {
-          liftTypeCounts[type] = data.count;
-        }
-      });
-    }
 
     return {
       minElev,
@@ -782,7 +797,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
       difficultyLengths,
       liftTypeCounts,
     };
-  }, [resort, weatherData, seedMatch]);
+  }, [resort, weatherData, seedMatch, namedPistes, groupedNamedPistes]);
 
   const snowReport = weatherData?.snow_report;
   const current = weatherData?.current;
@@ -1047,7 +1062,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
             onPress={() => setActiveTab('pistes')}>
             <Layers size={14} color={activeTab === 'pistes' ? '#ffffff' : colors.textSecondary} />
             <Text style={[styles.tabBtnText, activeTab === 'pistes' && styles.tabBtnTextActive]}>
-              {t('tab_slopes_lifts', 'Pistas & Remontes')}
+              {t('tab_slopes_lifts', 'Pistas')}
             </Text>
           </TouchableOpacity>
 
@@ -1730,7 +1745,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.diffCount}>
                       {displayBasePistes.length > 0
-                        ? displayBasePistes.filter((p) => getPisteDifficultyMeta(p.Difficulty).key === 'novice').length
+                        ? directoryDifficultyCounts.novice
                         : stats.difficultyCounts.novice}
                     </Text>
                     <Text style={styles.diffName}>{t('novice', 'Verdes (Muy fácil)')}</Text>
@@ -1753,7 +1768,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.diffCount}>
                       {displayBasePistes.length > 0
-                        ? displayBasePistes.filter((p) => getPisteDifficultyMeta(p.Difficulty).key === 'easy').length
+                        ? directoryDifficultyCounts.easy
                         : stats.difficultyCounts.easy}
                     </Text>
                     <Text style={styles.diffName}>{t('easy', 'Azules (Fácil)')}</Text>
@@ -1776,7 +1791,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.diffCount}>
                       {displayBasePistes.length > 0
-                        ? displayBasePistes.filter((p) => getPisteDifficultyMeta(p.Difficulty).key === 'intermediate').length
+                        ? directoryDifficultyCounts.intermediate
                         : stats.difficultyCounts.intermediate}
                     </Text>
                     <Text style={styles.diffName}>{t('intermediate', 'Rojas (Intermedia)')}</Text>
@@ -1799,7 +1814,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                   <View style={{ flex: 1 }}>
                     <Text style={styles.diffCount}>
                       {displayBasePistes.length > 0
-                        ? displayBasePistes.filter((p) => getPisteDifficultyMeta(p.Difficulty).key === 'advanced').length
+                        ? directoryDifficultyCounts.advanced
                         : stats.difficultyCounts.advanced}
                     </Text>
                     <Text style={styles.diffName}>{t('expert', 'Negras (Difícil)')}</Text>
@@ -1830,7 +1845,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                     <Text style={{ fontSize: 16 }}>🚡</Text>
                     <View>
                       <Text style={styles.liftTypeName}>Remontes mecánicos</Text>
-                      <Text style={styles.liftTypeCount}>{stats.totalLifts} en servicio</Text>
+                      <Text style={styles.liftTypeCount}>{t('lifts', 'Remontes')}: {stats.totalLifts}</Text>
                     </View>
                   </View>
                 </View>
@@ -1874,7 +1889,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                 <View style={{ alignItems: 'flex-end', gap: 6 }}>
                   <View style={styles.pisteCountBadge}>
                     <Text style={styles.pisteCountBadgeText}>
-                      {filteredPistes.length} / {displayBasePistes.length}
+                      {filteredPistes.length} / {pisteSearchQuery.trim() ? groupedAllPistes.length : groupedDisplayPistes.length}
                     </Text>
                   </View>
                   {unnamedPistes.length > 0 && namedPistes.length > 0 && !pisteSearchQuery.trim() && (
@@ -1932,7 +1947,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                       styles.filterChipText,
                       selectedDifficultyFilter === 'all' && styles.filterChipTextActiveAll,
                     ]}>
-                    Todas ({displayBasePistes.length})
+                    Todas ({groupedDisplayPistes.length})
                   </Text>
                 </TouchableOpacity>
 
@@ -1953,7 +1968,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                       selectedDifficultyFilter === 'novice' && styles.filterChipTextActiveColor,
                     ]}>
                     Verdes ({displayBasePistes.length > 0
-                      ? displayBasePistes.filter((p) => getPisteDifficultyMeta(p.Difficulty).key === 'novice').length
+                      ? directoryDifficultyCounts.novice
                       : stats.difficultyCounts.novice})
                   </Text>
                 </TouchableOpacity>
@@ -1975,7 +1990,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                       selectedDifficultyFilter === 'easy' && styles.filterChipTextActiveColor,
                     ]}>
                     Azules ({displayBasePistes.length > 0
-                      ? displayBasePistes.filter((p) => getPisteDifficultyMeta(p.Difficulty).key === 'easy').length
+                      ? directoryDifficultyCounts.easy
                       : stats.difficultyCounts.easy})
                   </Text>
                 </TouchableOpacity>
@@ -1997,7 +2012,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                       selectedDifficultyFilter === 'intermediate' && styles.filterChipTextActiveColor,
                     ]}>
                     Rojas ({displayBasePistes.length > 0
-                      ? displayBasePistes.filter((p) => getPisteDifficultyMeta(p.Difficulty).key === 'intermediate').length
+                      ? directoryDifficultyCounts.intermediate
                       : stats.difficultyCounts.intermediate})
                   </Text>
                 </TouchableOpacity>
@@ -2019,7 +2034,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                       selectedDifficultyFilter === 'advanced' && styles.filterChipTextActiveColor,
                     ]}>
                     Negras ({displayBasePistes.length > 0
-                      ? displayBasePistes.filter((p) => getPisteDifficultyMeta(p.Difficulty).key === 'advanced').length
+                      ? directoryDifficultyCounts.advanced
                       : stats.difficultyCounts.advanced})
                   </Text>
                 </TouchableOpacity>
@@ -2028,7 +2043,9 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
               {/* Piste List Items */}
               {filteredPistes.length > 0 ? (
                 <View style={styles.pisteListContainer}>
-                  {filteredPistes.map((piste, index) => {
+                  {filteredPistes.map((group, index) => {
+                    const groupKey = JSON.stringify([resort.ID, group[0].ID || `piste-${index}`]);
+                    const piste = group[0];
                     const meta = getPisteDifficultyMeta(piste.Difficulty);
                     const name = getPisteName(piste);
                     const distanceM = getPisteDistanceMeters(piste);
@@ -2044,7 +2061,7 @@ export const SkiinfoResortDetail: React.FC<SkiinfoResortDetailProps> = ({
                       piste.Tags?.['piste:grooming'] === 'scooter';
 
                     return (
-                      <View key={piste.ID || `piste-${index}`} style={styles.pisteCard}>
+                      <View key={groupKey} style={styles.pisteCard}>
                         <View style={styles.pisteCardMain}>
                           {/* Difficulty Stripe */}
                           <View style={[styles.pisteDiffIndicator, { backgroundColor: meta.color }]} />
@@ -4158,6 +4175,17 @@ const getStyles = (colors: typeof LIGHT_COLORS) =>
     },
     pisteCardMain: {
       flexDirection: 'row',
+    },
+    pisteSegmentSelector: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 2,
+    },
+    pisteSegmentButton: {
+      minWidth: 30,
+      minHeight: 30,
+      alignItems: 'center',
+      justifyContent: 'center',
     },
     pisteDiffIndicator: {
       width: 5,

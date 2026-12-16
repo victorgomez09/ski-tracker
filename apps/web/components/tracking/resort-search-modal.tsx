@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
     ActivityIndicator,
     FlatList,
-    Modal,
     Platform,
     StyleSheet,
     Text,
@@ -10,6 +9,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { CheckCircle2, HardDrive, MapPin, Search, WifiOff, X } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { useNetworkState } from 'expo-network';

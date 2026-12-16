@@ -5,11 +5,11 @@ import {
     TouchableOpacity,
     FlatList,
     TextInput,
-    Modal,
     ActivityIndicator,
     StyleSheet,
     ScrollView,
 } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { useTranslation } from 'react-i18next';
 import {
     Users,

@@ -12,6 +12,7 @@ interface TrackingHUDProps {
     activityType?: ActivityType;
     speedUnit?: 'km/h' | 'min/km';
     onToggleOled?: () => void;
+    top?: number;
 }
 
 export const TrackingHUD: React.FC<TrackingHUDProps> = ({
@@ -19,6 +20,7 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
     activityType = 'ski',
     speedUnit = 'km/h',
     onToggleOled,
+    top = 60,
 }) => {
     const { t } = useTranslation();
     const colors = useThemeColors();
@@ -34,7 +36,7 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
 
     // Render HUD items adaptively per sport
     const renderContent = () => {
-        if (activityType === 'walk' || activityType === 'hike') {
+        if (speedUnit === 'min/km') {
             return (
                 <>
                     <View style={styles.statBox}>
@@ -56,7 +58,7 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
                     </View>
                     <View style={styles.statBox}>
                         <Text style={[styles.statValue, { color: colors.textPrimary }]}>
-                            {formatDuration(stats.duration)}
+                            {formatDuration(stats.duration, true)}
                         </Text>
                         <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
                             {t('duration', 'Tiempo')}
@@ -98,7 +100,7 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
                     </View>
                     <View style={styles.statBox}>
                         <Text style={[styles.statValue, { color: colors.textPrimary }]}>
-                            {formatDuration(stats.duration)}
+                            {formatDuration(stats.duration, true)}
                         </Text>
                         <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
                             {t('duration', 'Tiempo')}
@@ -149,7 +151,7 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
                     </View>
                     <View style={styles.statBox}>
                         <Text style={[styles.statValue, { color: colors.textPrimary }]}>
-                            {formatDuration(stats.duration)}
+                            {formatDuration(stats.duration, true)}
                         </Text>
                         <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
                             {t('duration', 'Tiempo')}
@@ -191,7 +193,7 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
                     </View>
                     <View style={styles.statBox}>
                         <Text style={[styles.statValue, { color: colors.textPrimary }]}>
-                            {formatDuration(stats.duration)}
+                            {formatDuration(stats.duration, true)}
                         </Text>
                         <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
                             {t('duration', 'Tiempo')}
@@ -233,7 +235,7 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
                 </View>
                 <View style={styles.statBox}>
                     <Text style={[styles.statValue, { color: colors.textPrimary }]}>
-                        {formatDuration(stats.duration)}
+                        {formatDuration(stats.duration, true)}
                     </Text>
                     <Text style={[styles.statLabel, { color: colors.textSecondary }]}>
                         {t('duration', 'Tiempo')}
@@ -244,21 +246,13 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
     };
 
     return (
-        <View style={[styles.liveStatsContainer, { backgroundColor: colors.surface }]}>
+        <View style={[styles.liveStatsContainer, { backgroundColor: colors.surface, top }]}>
             <View style={styles.topHudRow}>
                 <View style={styles.batteryBadge}>
-                    {isCharging ? (
-                        <BatteryCharging size={13} color="#10B981" />
-                    ) : (
-                        <Battery size={13} color={batteryLevel <= 20 ? '#EF4444' : '#10B981'} />
-                    )}
-                    <Text style={[styles.batteryBadgeText, { color: colors.textSecondary }]}>
-                        {batteryLevel}%
-                    </Text>
                     {extremeColdMode && (
                         <View style={styles.coldTag}>
                             <Snowflake size={10} color="#0284C7" />
-                            <Text style={styles.coldTagText}>-10°C</Text>
+                            <Text style={styles.coldTagText}>{t('extreme_cold_mode', 'Frío Extremo')}</Text>
                         </View>
                     )}
                     {adaptiveGpsEnabled && motionState === 'STATIC' && (
@@ -293,7 +287,6 @@ export const TrackingHUD: React.FC<TrackingHUDProps> = ({
 const styles = StyleSheet.create({
     liveStatsContainer: {
         position: 'absolute',
-        top: 60,
         left: SPACING.md,
         right: SPACING.md,
         borderRadius: BORDER_RADIUS.lg,

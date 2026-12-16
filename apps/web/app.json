@@ -2,7 +2,7 @@
   "expo": {
     "name": "Ski tracker",
     "slug": "ski-tracker",
-    "version": "2.2.6",
+    "version": "2.2.14",
     "runtimeVersion": "1.3.1",
     "updates": {
       "url": "https://api-ski-tracker.viti-tech.es/api/v1/ota/manifest",

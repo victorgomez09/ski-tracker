@@ -97,21 +97,21 @@ export const OledBlackHud: React.FC<OledBlackHudProps> = ({
                     ) : (
                         <Battery
                             size={18}
-                            color={batteryLevel <= 20 ? '#FF3B30' : '#00FF66'}
+                            color={batteryLevel === null ? '#9CA3AF' : batteryLevel <= 20 ? '#FF3B30' : '#00FF66'}
                         />
                     )}
                     <Text
                         style={[
                             styles.batteryText,
-                            batteryLevel <= 20 && !isCharging ? styles.batteryLow : null,
+                            batteryLevel !== null && batteryLevel <= 20 && !isCharging ? styles.batteryLow : null,
                         ]}
                     >
-                        {batteryLevel}%
+                        {batteryLevel === null ? '--' : `${batteryLevel}%`}
                     </Text>
                     {extremeColdMode && (
                         <View style={styles.coldPill}>
                             <Snowflake size={12} color="#00E5FF" />
-                            <Text style={styles.coldPillText}>-10°C</Text>
+                            <Text style={styles.coldPillText}>{t('extreme_cold_mode', 'Frío Extremo')}</Text>
                         </View>
                     )}
                 </View>
@@ -160,7 +160,7 @@ export const OledBlackHud: React.FC<OledBlackHudProps> = ({
                     <Timer size={18} color="#888888" />
                     <Text style={styles.metricLabel}>{t('duration', 'Tiempo')}</Text>
                     <Text style={styles.metricValue}>
-                        {stats ? formatDuration(stats.duration) : '00:00:00'}
+                        {stats ? formatDuration(stats.duration, true) : '00:00:00'}
                     </Text>
                 </View>
 

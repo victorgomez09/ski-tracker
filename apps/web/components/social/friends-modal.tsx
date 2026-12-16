@@ -1,6 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import {
-    Modal,
     View,
     Text,
     TextInput,
@@ -9,6 +8,7 @@ import {
     ActivityIndicator,
     StyleSheet
 } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { useTranslation } from 'react-i18next';
 import { X, Search, UserPlus, Check, UserMinus, ShieldAlert, Clock, CheckSquare } from 'lucide-react-native';
 import api from 'interceptor/api';

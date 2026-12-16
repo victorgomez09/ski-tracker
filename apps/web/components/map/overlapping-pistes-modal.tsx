@@ -1,5 +1,6 @@
 import React, { useMemo } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Modal, Platform } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, StyleSheet, Platform } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { X, Layers, ChevronRight } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { Piste, Lift } from '../../models/ski-resort.model';

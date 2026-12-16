@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ActivityIndicator, Share, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Share, StyleSheet, Text, TouchableOpacity, View, type NativeSyntheticEvent } from 'react-native';
 import {
     Camera as NativeCamera,
     GeoJSONSource as NativeGeoJSONSource,
@@ -7,10 +7,10 @@ import {
     Map as NativeMap,
     Marker as NativeMarker,
     RasterDEMSource as NativeRasterDEMSource,
-    RasterSource as NativeRasterSource,
     UserLocation,
     type CameraRef,
     type LngLatBounds,
+    type ViewStateChangeEvent,
 } from '@maplibre/maplibre-react-native';
 import { useTranslation } from 'react-i18next';
 import { useNetworkState } from 'expo-network';
@@ -64,6 +64,8 @@ import {
     liftLabelStyle,
     pisteDirectionStyle,
     pisteLabelStyle,
+    trackInnerCasingStyle,
+    trackOuterCasingStyle,
 } from './map/tracking-map-layers';
 import { useLiveStats } from './hooks/use-live-stats';
 import { useTrackingSession } from './hooks/use-tracking-session';
@@ -96,7 +98,6 @@ export default function InteractiveSkiMapNative() {
     const [activityType, setActivityType] = useState<ActivityType>('ski');
     const [mapStyleId, setMapStyleId] = useState<MapStyleId>('outdoor');
     const [showMapStyleModal, setShowMapStyleModal] = useState(false);
-    const [is3DMode, setIs3DMode] = useState(false);
     const [activityModalVisible, setActivityModalVisible] = useState(false);
     const [selectedFeature, setSelectedFeature] = useState<Piste | Lift | null>(null);
     const [chartHoverPoint, setChartHoverPoint] = useState<[number, number] | null>(null);
@@ -109,6 +110,7 @@ export default function InteractiveSkiMapNative() {
     const [locationReady, setLocationReady] = useState(false);
     const [checkingLocation, setCheckingLocation] = useState(true);
     const [showOfflineModal, setShowOfflineModal] = useState(false);
+    const [statusBannersHeight, setStatusBannersHeight] = useState(0);
 
     // Ghost Mode State (5.3)
     const { user: currentUser, updateUser } = useAuth();
@@ -185,25 +187,6 @@ export default function InteractiveSkiMapNative() {
 
     const currentConfig = useMemo(() => ACTIVITY_CONFIGS[activityType] || ACTIVITY_CONFIGS.ski, [activityType]);
 
-    const toggle3DMode = useCallback(() => {
-        setIs3DMode((prev) => {
-            const next = !prev;
-            const targetPitch = next ? 55 : 0;
-            setViewState((v) => {
-                try {
-                    cameraRef.current?.easeTo({
-                        center: [v.longitude, v.latitude],
-                        pitch: targetPitch,
-                        bearing: next ? v.bearing : 0,
-                        duration: 600,
-                    });
-                } catch {}
-                return { ...v, pitch: targetPitch, bearing: next ? v.bearing : 0 };
-            });
-            return next;
-        });
-    }, []);
-
     // Load saved activity and map style preferences on mount
     useEffect(() => {
         const loadPreferences = async () => {
@@ -277,17 +260,17 @@ export default function InteractiveSkiMapNative() {
 
     const initialZoomVal = useMemo(() => (!isNaN(initialZoom) ? initialZoom : DEFAULT_ZOOM), [initialZoom]);
 
-    const initialViewState = useMemo(() => ({
+    const lastCameraStateRef = useRef({
         center: initialCenter,
         zoom: initialZoomVal,
-    }), [initialCenter, initialZoomVal]);
+        bearing: 0,
+        pitch: 0,
+    });
 
     const [viewState, setViewState] = useState({
         longitude: initialCenter[0],
         latitude: initialCenter[1],
         zoom: initialZoomVal,
-        bearing: 0,
-        pitch: 0,
     });
 
     // --- Tracking Engine Hook ---
@@ -315,7 +298,7 @@ export default function InteractiveSkiMapNative() {
 
     const hasPromptedColdWarningRef = useRef(false);
     useEffect(() => {
-        if (isTracking && batteryLevel <= 20 && !hasPromptedColdWarningRef.current) {
+        if (isTracking && batteryLevel !== null && batteryLevel <= 20 && !hasPromptedColdWarningRef.current) {
             hasPromptedColdWarningRef.current = true;
             showToast(
                 t('low_battery_cold_alert', 'Batería baja ({{level}}%). Activa Modo Frío Extremo / OLED para prevenir apagados por bajas temperaturas.', { level: batteryLevel }),
@@ -329,7 +312,7 @@ export default function InteractiveSkiMapNative() {
     const liveStats = useLiveStats(isTracking, trackPoints, elapsedSeconds);
 
     // --- Offline Maps Hook ---
-    const { packs, downloadingPack, downloadingProgress, downloadRegion, deletePack } =
+    const { packs, downloadingPack, downloadingProgress, downloadRegion, deletePack, refreshPacks } =
         useOfflineMaps(getMapStyleValue(mapStyleId) as any);
 
     // --- React to SearchParams URL updates ---
@@ -349,6 +332,11 @@ export default function InteractiveSkiMapNative() {
             const lng = parseFloat(searchParams.lng as string);
             const zoom = searchParams.zoom ? parseFloat(searchParams.zoom as string) : DEFAULT_ZOOM;
             if (!isNaN(lat) && !isNaN(lng)) {
+                lastCameraStateRef.current = {
+                    ...lastCameraStateRef.current,
+                    center: [lng, lat],
+                    zoom,
+                };
                 setViewState((prev) => ({
                     ...prev,
                     latitude: lat,
@@ -383,6 +371,11 @@ export default function InteractiveSkiMapNative() {
                     const location = await getCurrentLocation();
                     if (location) {
                         const { latitude, longitude } = location.coords;
+                        lastCameraStateRef.current = {
+                            ...lastCameraStateRef.current,
+                            center: [longitude, latitude],
+                            zoom: 14,
+                        };
                         setViewState((prev) => ({ ...prev, latitude, longitude, zoom: 14 }));
                         try {
                             cameraRef.current?.easeTo({ center: [longitude, latitude], zoom: 14, duration: 1000 });
@@ -408,27 +401,6 @@ export default function InteractiveSkiMapNative() {
         const interval = setInterval(checkLocationServices, 3000);
         return () => clearInterval(interval);
     }, [checkLocationServices]);
-
-    // --- 3D Camera Follow Mode during Active Tracking ---
-    useEffect(() => {
-        if (isTracking && is3DMode && trackPoints.length >= 2) {
-            const last = trackPoints[trackPoints.length - 1];
-            const prev = trackPoints[trackPoints.length - 2];
-            const dx = last.lon - prev.lon;
-            const dy = last.lat - prev.lat;
-            if (Math.abs(dx) > 0.00002 || Math.abs(dy) > 0.00002) {
-                const calculatedBearing = (Math.atan2(dx, dy) * 180 / Math.PI + 360) % 360;
-                try {
-                    cameraRef.current?.easeTo({
-                        center: [last.lon, last.lat],
-                        bearing: calculatedBearing,
-                        pitch: 55,
-                        duration: 800,
-                    });
-                } catch {}
-            }
-        }
-    }, [isTracking, is3DMode, trackPoints]);
 
     // --- Friends Live Location Polling ---
     useEffect(() => {
@@ -560,31 +532,22 @@ export default function InteractiveSkiMapNative() {
         [resort]
     );
 
-    const handleNativeRegionDidChange = useCallback((e: any) => {
-        const ne = e?.nativeEvent || e;
-        if (!ne) return;
-
-        const zoom = ne.zoom ?? ne.properties?.zoom;
-        const center = ne.center ?? ne.geometry?.coordinates;
-
-        if (center && Array.isArray(center) && center.length >= 2) {
-            const [lon, lat] = center;
-            const finalZoom = zoom !== undefined ? zoom : DEFAULT_ZOOM;
-
-            setViewState((prev) => ({
-                ...prev,
-                longitude: lon,
-                latitude: lat,
-                zoom: finalZoom,
-            }));
-
-            lastInternalParamsRef.current = {
-                lat: lat.toString(),
-                lon: lon.toString(),
-                zoom: finalZoom.toString(),
-            };
-        }
+    const rememberCameraState = useCallback((event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+        const { center, zoom, bearing, pitch } = event.nativeEvent;
+        lastCameraStateRef.current = { center, zoom, bearing, pitch };
     }, []);
+
+    const handleNativeRegionDidChange = useCallback((event: NativeSyntheticEvent<ViewStateChangeEvent>) => {
+        rememberCameraState(event);
+        const { center: [lon, lat], zoom } = event.nativeEvent;
+
+        setViewState({ longitude: lon, latitude: lat, zoom });
+        lastInternalParamsRef.current = {
+            lat: lat.toString(),
+            lon: lon.toString(),
+            zoom: zoom.toString(),
+        };
+    }, [rememberCameraState]);
 
     const handleDownloadCurrentView = (customName: string) => {
         const delta = 0.08;
@@ -713,26 +676,17 @@ export default function InteractiveSkiMapNative() {
                             <Layers size={18} color={colors.textPrimary} />
                         </TouchableOpacity>
 
-                        {/* 2D / 3D Mode Toggle Button */}
-                        <TouchableOpacity
-                            style={[
-                                styles.layerButton,
-                                is3DMode && { backgroundColor: colors.primary, borderColor: colors.primary }
-                            ]}
-                            onPress={toggle3DMode}
-                            activeOpacity={0.7}
-                        >
-                            <Text style={[styles.dimToggleText, is3DMode && { color: '#FFFFFF' }]}>
-                                {is3DMode ? '3D' : '2D'}
-                            </Text>
-                        </TouchableOpacity>
                     </View>
                 </View>
             )}
 
             {/* Offline, Ghost Mode and Closure Status Banners */}
             {!takePictureMode && (
-                <View style={styles.statusBannersContainer} pointerEvents="box-none">
+                <View
+                    style={styles.statusBannersContainer}
+                    pointerEvents="box-none"
+                    onLayout={(event) => setStatusBannersHeight(event.nativeEvent.layout.height)}
+                >
                     {isGhostMode && (
                         <View style={styles.ghostBanner}>
                             <Ghost size={12} color="#38bdf8" />
@@ -834,6 +788,7 @@ export default function InteractiveSkiMapNative() {
             <NativeMap
                 style={{ flex: 1 }}
                 mapStyle={getMapStyleValue(mapStyleId) as any}
+                onRegionIsChanging={rememberCameraState}
                 onRegionDidChange={handleNativeRegionDidChange}
                 attribution={false}
                 logo={false}
@@ -844,9 +799,7 @@ export default function InteractiveSkiMapNative() {
                     ref={cameraRef}
                     minZoom={10}
                     maxZoom={17}
-                    pitch={viewState.pitch}
-                    bearing={viewState.bearing}
-                    initialViewState={initialViewState}
+                    initialViewState={lastCameraStateRef.current}
                 />
 
                 <NativeRasterDEMSource
@@ -855,24 +808,15 @@ export default function InteractiveSkiMapNative() {
                     encoding="terrarium"
                     tileSize={256}
                     maxzoom={14}
-                />
-
-                <NativeRasterSource
-                    id="terrain-hillshade-source"
-                    tiles={[
-                        'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
-                    ]}
-                    tileSize={256}
-                    maxzoom={17}
                 >
                     <NativeLayer
                         id="terrain-hillshade-layer"
-                        type="raster"
-                        style={{
-                            rasterOpacity: is3DMode ? 0.38 : 0.18,
+                        type="hillshade"
+                        paint={{
+                            'hillshade-exaggeration': 0.3,
                         }}
                     />
-                </NativeRasterSource>
+                </NativeRasterDEMSource>
 
                 {viewState.zoom >= 10 && (
                     <>
@@ -904,6 +848,8 @@ export default function InteractiveSkiMapNative() {
                         {trackPoints.length > 0 && (
                             <>
                                 <NativeGeoJSONSource id="track-source" data={trackGeoJSON}>
+                                    <NativeLayer {...trackOuterCasingStyle} />
+                                    <NativeLayer {...trackInnerCasingStyle} />
                                     <NativeLayer {...dynamicTrackLineStyle} />
                                 </NativeGeoJSONSource>
                                 {trackPoints.length > 1 && (
@@ -951,6 +897,7 @@ export default function InteractiveSkiMapNative() {
                         activityType={activityType}
                         speedUnit={currentConfig.speedUnit}
                         onToggleOled={toggleOledPureBlack}
+                        top={SPACING.xl + 46 + statusBannersHeight + SPACING.sm}
                     />
 
                     {selectedMeetingPoint && (
@@ -1036,6 +983,7 @@ export default function InteractiveSkiMapNative() {
                             downloadProgress={downloadingProgress}
                             onDownloadCurrentArea={handleDownloadCurrentView}
                             onDeletePack={deletePack}
+                            onRefreshPacks={refreshPacks}
                             currentResortName={resort?.Name}
                             currentResortId={resort?.ID}
                             mapStyleUrl={getMapStyleValue(mapStyleId) as string}
@@ -1242,11 +1190,6 @@ const getStyles = (colors: typeof LIGHT_COLORS) =>
             alignItems: 'center',
             width: 38,
             height: 38,
-        },
-        dimToggleText: {
-            fontSize: 12,
-            fontWeight: 'bold',
-            color: colors.textPrimary,
         },
         resortSelectButton: {
             backgroundColor: colors.surface,

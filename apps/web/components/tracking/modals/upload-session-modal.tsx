@@ -1,5 +1,6 @@
 import React from 'react';
-import { ActivityIndicator, Modal, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { ActivityIndicator, Platform, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { Activity, Trash2, Upload, X } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { BORDER_RADIUS, SHADOWS, SPACING, useThemeColors } from 'constants/theme';

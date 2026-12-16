@@ -1,4 +1,4 @@
-import { Platform } from 'react-native';
+import { AppState, Platform } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as Battery from 'expo-battery';
 import { Accelerometer } from 'expo-sensors';
@@ -10,7 +10,7 @@ export type PowerProfile = 'NORMAL' | 'BATTERY_SAVER' | 'EXTREME_COLD';
 export interface BatteryOptimizerState {
     motionState: MotionState;
     powerProfile: PowerProfile;
-    batteryLevel: number; // 0 to 100
+    batteryLevel: number | null; // 0 to 100, or unavailable
     isCharging: boolean;
     isLowPowerMode: boolean;
     adaptiveGpsEnabled: boolean;
@@ -31,13 +31,26 @@ export const BATTERY_STORAGE_KEYS = {
 // Singleton manager
 class BatteryOptimizerManager {
     private isRunning = false;
+    private motionGeneration = 0;
     private accelSubscription: any = null;
     private batteryLevelSub: any = null;
     private batteryStateSub: any = null;
+    private lowPowerSub: Battery.Subscription | null = null;
+    private batteryAppStateSub: { remove: () => void } | null = null;
+    private batteryRefreshTimer: ReturnType<typeof setInterval> | null = null;
+    private batteryMonitoring = false;
+    private batteryMonitoringReady = false;
+    private batteryMonitoringGeneration = 0;
+    private batteryLevelVersion = 0;
+    private batteryStateVersion = 0;
+    private lowPowerVersion = 0;
+    private appliedBatteryLevelVersion = 0;
+    private appliedBatteryStateVersion = 0;
+    private appliedLowPowerVersion = 0;
 
     private motionState: MotionState = 'UNKNOWN';
     private powerProfile: PowerProfile = 'NORMAL';
-    private batteryLevel: number = 100;
+    private batteryLevel: number | null = null;
     private isCharging: boolean = false;
     private isLowPowerMode: boolean = false;
 
@@ -108,8 +121,16 @@ class BatteryOptimizerManager {
     public subscribe(listener: (state: BatteryOptimizerState) => void): () => void {
         this.listeners.add(listener);
         listener(this.getState());
+        if (this.batteryMonitoringReady) {
+            void this.refreshBattery(this.batteryMonitoringGeneration);
+        } else {
+            void this.initBatteryMonitoring();
+        }
         return () => {
             this.listeners.delete(listener);
+            if (this.listeners.size === 0 && !this.isRunning) {
+                this.stopBatteryMonitoring();
+            }
         };
     }
 
@@ -127,6 +148,7 @@ class BatteryOptimizerManager {
     public async start(baseIntervalMs: number = 5000, baseDistanceMeters: number = 0) {
         if (this.isRunning) return;
         this.isRunning = true;
+        const generation = ++this.motionGeneration;
         this.baseIntervalMs = baseIntervalMs;
         this.baseDistanceMeters = baseDistanceMeters;
         this.currentIntervalMs = baseIntervalMs;
@@ -134,8 +156,9 @@ class BatteryOptimizerManager {
         this.stationarySeconds = 0;
         this.accelBuffer = [];
 
-        await this.initBatteryMonitoring();
-        await this.initMotionMonitoring();
+        void this.initBatteryMonitoring();
+        await this.initMotionMonitoring(generation);
+        if (!this.isRunning || generation !== this.motionGeneration) return;
 
         // Timer de verificación de estado estático cada segundo
         this.stationaryTimer = setInterval(() => {
@@ -148,18 +171,14 @@ class BatteryOptimizerManager {
     public stop() {
         if (!this.isRunning) return;
         this.isRunning = false;
+        this.motionGeneration++;
 
         if (this.accelSubscription) {
             this.accelSubscription.remove();
             this.accelSubscription = null;
         }
-        if (this.batteryLevelSub) {
-            this.batteryLevelSub.remove();
-            this.batteryLevelSub = null;
-        }
-        if (this.batteryStateSub) {
-            this.batteryStateSub.remove();
-            this.batteryStateSub = null;
+        if (this.listeners.size === 0) {
+            this.stopBatteryMonitoring();
         }
         if (this.stationaryTimer) {
             clearInterval(this.stationaryTimer);
@@ -204,54 +223,130 @@ class BatteryOptimizerManager {
     }
 
     private async initBatteryMonitoring() {
-        if (Platform.OS === 'web') return;
+        if (Platform.OS === 'web' || this.batteryMonitoring) return;
+        this.batteryMonitoring = true;
+        const generation = ++this.batteryMonitoringGeneration;
         try {
             const isAvailable = await Battery.isAvailableAsync();
-            if (!isAvailable) return;
-
-            const [level, isLowPower, batteryState] = await Promise.all([
-                Battery.getBatteryLevelAsync(),
-                Battery.isLowPowerModeEnabledAsync(),
-                Battery.getBatteryStateAsync(),
-            ]);
-
-            this.batteryLevel = Math.round(Math.max(0, level * 100));
-            this.isLowPowerMode = isLowPower;
-            this.isCharging = batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL;
+            if (generation !== this.batteryMonitoringGeneration) return;
+            if (!isAvailable) {
+                this.stopBatteryMonitoring();
+                return;
+            }
 
             this.batteryLevelSub = Battery.addBatteryLevelListener(({ batteryLevel }) => {
-                this.batteryLevel = Math.round(Math.max(0, batteryLevel * 100));
+                this.appliedBatteryLevelVersion = ++this.batteryLevelVersion;
+                this.batteryLevel = this.toBatteryPercentage(batteryLevel);
                 this.updatePowerProfile();
                 this.notify();
             });
 
             this.batteryStateSub = Battery.addBatteryStateListener(({ batteryState }) => {
+                this.appliedBatteryStateVersion = ++this.batteryStateVersion;
                 this.isCharging = batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL;
                 this.updatePowerProfile();
                 this.notify();
+                void this.refreshBattery(generation);
             });
 
-            this.updatePowerProfile();
+            this.lowPowerSub = Battery.addLowPowerModeListener(({ lowPowerMode }) => {
+                this.appliedLowPowerVersion = ++this.lowPowerVersion;
+                this.isLowPowerMode = lowPowerMode;
+                this.updatePowerProfile();
+                this.notify();
+            });
+            this.batteryAppStateSub = AppState.addEventListener('change', (state) => {
+                if (state === 'active') void this.refreshBattery(generation);
+            });
+            this.batteryMonitoringReady = true;
+            this.batteryRefreshTimer = setInterval(() => {
+                if (AppState.currentState === 'active') void this.refreshBattery(generation);
+            }, 15000);
+            await this.refreshBattery(generation);
         } catch (e) {
             console.warn('Battery monitoring init error:', e);
+            if (generation === this.batteryMonitoringGeneration) this.stopBatteryMonitoring();
         }
+    }
+
+    private toBatteryPercentage(level: number): number | null {
+        return Number.isFinite(level) && level >= 0 && level <= 1 ? Math.round(level * 100) : null;
+    }
+
+    private async refreshBattery(generation: number) {
+        const levelVersion = ++this.batteryLevelVersion;
+        const stateVersion = ++this.batteryStateVersion;
+        const lowPowerVersion = ++this.lowPowerVersion;
+
+        const level = Battery.getBatteryLevelAsync().then((batteryLevel) => {
+            if (generation !== this.batteryMonitoringGeneration || levelVersion < this.appliedBatteryLevelVersion) return;
+            this.appliedBatteryLevelVersion = levelVersion;
+            this.batteryLevel = this.toBatteryPercentage(batteryLevel);
+            if (this.batteryLevel === null) console.warn('Battery level is unavailable:', batteryLevel);
+            this.updatePowerProfile();
+            this.notify();
+        }).catch((error) => {
+            console.warn('Error refreshing battery level:', error);
+            if (generation === this.batteryMonitoringGeneration && levelVersion >= this.appliedBatteryLevelVersion) {
+                this.appliedBatteryLevelVersion = levelVersion;
+                this.batteryLevel = null;
+                this.updatePowerProfile();
+                this.notify();
+            }
+        });
+
+        const state = Battery.getBatteryStateAsync().then((batteryState) => {
+            if (generation !== this.batteryMonitoringGeneration || stateVersion < this.appliedBatteryStateVersion) return;
+            this.appliedBatteryStateVersion = stateVersion;
+            this.isCharging = batteryState === Battery.BatteryState.CHARGING || batteryState === Battery.BatteryState.FULL;
+            this.updatePowerProfile();
+            this.notify();
+        }).catch((error) => console.warn('Error refreshing battery charging state:', error));
+
+        const lowPower = Battery.isLowPowerModeEnabledAsync().then((lowPowerMode) => {
+            if (generation !== this.batteryMonitoringGeneration || lowPowerVersion < this.appliedLowPowerVersion) return;
+            this.appliedLowPowerVersion = lowPowerVersion;
+            this.isLowPowerMode = lowPowerMode;
+            this.updatePowerProfile();
+            this.notify();
+        }).catch((error) => console.warn('Error refreshing low power mode:', error));
+
+        await Promise.all([level, state, lowPower]);
+    }
+
+    private stopBatteryMonitoring() {
+        this.batteryMonitoring = false;
+        this.batteryMonitoringReady = false;
+        this.batteryMonitoringGeneration++;
+        this.batteryLevelSub?.remove();
+        this.batteryStateSub?.remove();
+        this.lowPowerSub?.remove();
+        this.batteryAppStateSub?.remove();
+        if (this.batteryRefreshTimer) clearInterval(this.batteryRefreshTimer);
+        this.batteryLevelSub = null;
+        this.batteryStateSub = null;
+        this.lowPowerSub = null;
+        this.batteryAppStateSub = null;
+        this.batteryRefreshTimer = null;
+        this.batteryLevel = null;
+        this.isCharging = false;
     }
 
     private updatePowerProfile() {
         if (this.extremeColdMode) {
             this.powerProfile = 'EXTREME_COLD';
-        } else if (this.isLowPowerMode || (this.batteryLevel <= 20 && !this.isCharging)) {
+        } else if (this.isLowPowerMode || (this.batteryLevel !== null && this.batteryLevel <= 20 && !this.isCharging)) {
             this.powerProfile = 'BATTERY_SAVER';
         } else {
             this.powerProfile = 'NORMAL';
         }
     }
 
-    private async initMotionMonitoring() {
+    private async initMotionMonitoring(generation: number) {
         if (Platform.OS === 'web') return;
         try {
             const isAvailable = await Accelerometer.isAvailableAsync();
-            if (!isAvailable) return;
+            if (!isAvailable || !this.isRunning || generation !== this.motionGeneration) return;
 
             // Frecuencia baja de 1000ms: consume microamperios insignificantes
             Accelerometer.setUpdateInterval(1000);

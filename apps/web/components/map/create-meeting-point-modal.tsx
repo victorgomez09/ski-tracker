@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
     ActivityIndicator,
-    Modal,
     ScrollView,
     StyleSheet,
     Text,
@@ -9,6 +8,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { useTranslation } from 'react-i18next';
 import { Clock, Flag, MapPin, Users, X } from 'lucide-react-native';
 import { BORDER_RADIUS, LIGHT_COLORS, SHADOWS, SPACING, useThemeColors } from '../../constants/theme';

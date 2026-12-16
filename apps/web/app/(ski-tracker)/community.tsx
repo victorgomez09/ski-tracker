@@ -8,7 +8,6 @@ import {
   TouchableOpacity,
   UIManager,
   View,
-  Modal,
   Linking,
   ActivityIndicator
 } from 'react-native';
@@ -19,6 +18,7 @@ import { Activity, Award, Calendar, CheckCircle2, ChevronDown, ChevronUp, Compas
 import * as FileSystem from 'expo-file-system/legacy';
 import * as Sharing from 'expo-sharing';
 
+import { AppModal as Modal } from 'components/app-modal';
 import { API_BASE_URL } from "constants/constants";
 import { useThemeColors, SPACING, BORDER_RADIUS, SHADOWS, LIGHT_COLORS } from "constants/theme";
 import { useRouter } from "expo-router";

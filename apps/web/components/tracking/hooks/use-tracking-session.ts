@@ -27,6 +27,8 @@ import {
 } from 'tracking/task-manager';
 import { batteryOptimizer } from 'tracking/battery-optimizer';
 import { compressPointsPayload } from 'tracking/compression';
+import { getTrackingElapsedSeconds, TrackingClock } from 'tracking/tracking-duration';
+import { AppState } from 'react-native';
 
 export interface UseTrackingSessionOptions {
     db: SQLiteDatabase;
@@ -48,6 +50,13 @@ export const useTrackingSession = ({ db, resortId, activityType = 'ski' }: UseTr
     const [elapsedSeconds, setElapsedSeconds] = useState(0);
     const [showUploadModal, setShowUploadModal] = useState(false);
     const [isPublic, setIsPublic] = useState(true);
+    const clockRef = useRef<TrackingClock | null>(null);
+
+    const updateElapsed = useCallback(() => {
+        if (clockRef.current) {
+            setElapsedSeconds(getTrackingElapsedSeconds(clockRef.current));
+        }
+    }, []);
 
     const resortIdRef = useRef(resortId);
     resortIdRef.current = resortId;
@@ -79,11 +88,18 @@ export const useTrackingSession = ({ db, resortId, activityType = 'ski' }: UseTr
                 if (persisted.isActive) {
                     setIsTracking(true);
                     setIsPaused(persisted.isPaused);
-                    if (persisted.startTime) {
-                        const now = Date.now();
-                        const referenceTime = persisted.isPaused && persisted.pausedTime ? persisted.pausedTime : now;
-                        const elapsed = Math.max(0, Math.floor((referenceTime - persisted.startTime - (persisted.accumulatedPausedMs || 0)) / 1000));
-                        setElapsedSeconds(elapsed);
+                    if (persisted.startTime !== null && Number.isFinite(persisted.startTime) &&
+                        Number.isFinite(persisted.accumulatedPausedMs) &&
+                        (!persisted.isPaused || (persisted.pausedTime !== null && Number.isFinite(persisted.pausedTime)))) {
+                        clockRef.current = {
+                            startTime: persisted.startTime,
+                            pausedTime: persisted.isPaused ? persisted.pausedTime : null,
+                            accumulatedPausedMs: persisted.accumulatedPausedMs,
+                        };
+                        updateElapsed();
+                    } else {
+                        console.error('Cannot restore tracking duration: invalid persisted timestamps');
+                        showToast(t('tracking_duration_restore_error', 'No se pudo recuperar el tiempo de la sesión.'), 'error');
                     }
 
                     const curActivity = (persisted.activityType as ActivityType) || activityTypeRef.current || 'ski';
@@ -115,20 +131,29 @@ export const useTrackingSession = ({ db, resortId, activityType = 'ski' }: UseTr
         };
 
         initSession();
-    }, [loadTrackPoints]);
+    }, [loadTrackPoints, showToast, t, updateElapsed]);
 
     // --- Live Duration Timer ---
     useEffect(() => {
-        let timer: any;
+        let timer: ReturnType<typeof setInterval> | undefined;
         if (isTracking && !isPaused) {
-            timer = setInterval(() => {
-                setElapsedSeconds((prev) => prev + 1);
-            }, 1000);
+            updateElapsed();
+            timer = setInterval(updateElapsed, 1000);
         }
         return () => {
             if (timer) clearInterval(timer);
         };
-    }, [isTracking, isPaused]);
+    }, [isTracking, isPaused, updateElapsed]);
+
+    useEffect(() => {
+        const subscription = AppState.addEventListener('change', (state) => {
+            if (state === 'active' && isTracking) {
+                updateElapsed();
+                void loadTrackPoints();
+            }
+        });
+        return () => subscription.remove();
+    }, [isTracking, loadTrackPoints, updateElapsed]);
 
     // --- Periodic Points Refresh during Recording (Optimized to 12s to protect battery in cold) ---
     useEffect(() => {
@@ -151,6 +176,8 @@ export const useTrackingSession = ({ db, resortId, activityType = 'ski' }: UseTr
         try {
             if (isTracking) {
                 // STOPPING TRACKING
+                updateElapsed();
+                clockRef.current = null;
                 try {
                     batteryOptimizer.stop();
                     await stopTracking();
@@ -244,7 +271,8 @@ export const useTrackingSession = ({ db, resortId, activityType = 'ski' }: UseTr
                     showToast(t('tracking_start_permission_denied', 'Permiso de ubicación denegado.'), 'error');
                     return;
                 }
-                await persistTrackingStart(currentResortId, curActivity);
+                const startTime = await persistTrackingStart(currentResortId, curActivity);
+                clockRef.current = { startTime, pausedTime: null, accumulatedPausedMs: 0 };
                 batteryOptimizer.start(trackingTime, distanceInterval);
                 setIsTracking(true);
                 setIsPaused(false);
@@ -260,7 +288,7 @@ export const useTrackingSession = ({ db, resortId, activityType = 'ski' }: UseTr
         } finally {
             setIsStartingTracking(false);
         }
-    }, [isStartingTracking, isTracking, db, user, showToast, t]);
+    }, [isStartingTracking, isTracking, db, user, showToast, t, updateElapsed]);
 
     // --- Pause / Resume Tracking ---
     const togglePause = useCallback(async () => {
@@ -291,22 +319,36 @@ export const useTrackingSession = ({ db, resortId, activityType = 'ski' }: UseTr
             try {
                 const started = await startTracking(currentResortId, trackingTime, distanceInterval, curActivity);
                 if (started) {
-                    await persistTrackingResume();
+                    const accumulatedPausedMs = await persistTrackingResume();
+                    if (clockRef.current) {
+                        clockRef.current = { ...clockRef.current, pausedTime: null, accumulatedPausedMs };
+                        updateElapsed();
+                    }
                     batteryOptimizer.start(trackingTime, distanceInterval);
                     setIsPaused(false);
                 } else {
                     showToast(t('tracking_resume_failed', 'Error al reanudar seguimiento'), 'error');
                 }
-            } catch {
+            } catch (error) {
+                console.error('Error resuming tracking:', error);
                 showToast(t('tracking_resume_failed', 'Error al reanudar seguimiento'), 'error');
             }
         } else {
-            batteryOptimizer.stop();
-            await stopTracking();
-            await persistTrackingPause();
-            setIsPaused(true);
+            try {
+                batteryOptimizer.stop();
+                await stopTracking();
+                const pausedTime = await persistTrackingPause();
+                if (clockRef.current) {
+                    clockRef.current = { ...clockRef.current, pausedTime };
+                    updateElapsed();
+                }
+                setIsPaused(true);
+            } catch (error) {
+                console.error('Error pausing tracking:', error);
+                showToast(t('tracking_pause_failed', 'Error al pausar seguimiento'), 'error');
+            }
         }
-    }, [isTracking, isPaused, user, showToast, t]);
+    }, [isTracking, isPaused, user, showToast, t, updateElapsed]);
 
     // --- Discard Track ---
     const discardTrack = useCallback(async () => {
@@ -315,6 +357,7 @@ export const useTrackingSession = ({ db, resortId, activityType = 'ski' }: UseTr
             await stopTracking();
             await clearTrack(db);
             await persistTrackingClear();
+            clockRef.current = null;
             setTrackPoints([]);
             setHasTrackData(false);
             setShowUploadModal(false);

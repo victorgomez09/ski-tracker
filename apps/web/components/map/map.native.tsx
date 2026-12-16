@@ -5,7 +5,6 @@ import {
     Layer as NativeLayer,
     Map as NativeMap,
     Marker as NativeMarker,
-    RasterSource as NativeRasterSource,
     RasterDEMSource as NativeRasterDEMSource,
     type CameraRef,
 } from '@maplibre/maplibre-react-native';
@@ -15,7 +14,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { router } from 'expo-router';
 import { useLocalSearchParams } from 'expo-router/build/hooks';
 import { useOfflineMaps } from 'hooks/use-offline.hook';
-import { ArrowLeft, CircleHelp, Clock, Crosshair, Download, Flag, Layers, MapPin, WifiOff, X } from 'lucide-react-native';
+import { ArrowLeft, Camera, CircleHelp, CircleParking, Clock, Coffee, Crosshair, Download, Flag, HeartPulse, Hotel, Info, Layers, MapPin, ShoppingBag, Toilet, Utensils, WifiOff, X } from 'lucide-react-native';
 import axios from 'axios';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { offlineResortService } from 'services/offline-resort.service';
@@ -29,9 +28,10 @@ import { getMapStyleValue, MAP_STYLE_STORAGE_KEY, MapStyleId } from 'constants/m
 import { useAuth } from 'context/auth.context';
 import { useToast } from 'context/toast.context';
 import api from 'interceptor/api';
-import { Lift, Piste, Resort, ResortDetail } from 'models/ski-resort.model';
+import { Lift, Piste, Resort, ResortDetail, ResortPOI } from 'models/ski-resort.model';
 import { ActivityType, ACTIVITY_CONFIGS } from 'models/activity.model';
 import { formatDuration, formatPace, formatPaceFromMinPerKm } from 'components/tracking/hooks/use-live-stats';
+import { trackInnerCasingStyle, trackOuterCasingStyle } from 'components/tracking/map/tracking-map-layers';
 import { BORDER_RADIUS, LIGHT_COLORS, SHADOWS, SPACING, useThemeColors } from '../../constants/theme';
 import { LegendDetailPanel } from './legend-detail-panel';
 import { MapDetailPanel } from './map-detail-panel';
@@ -54,6 +54,20 @@ if (Platform.OS !== 'web') {
 }
 
 const mapStyleUrl = "https://basemaps.cartocdn.com/gl/voyager-gl-style/style.json";
+
+const POI_CATEGORY_CONFIG: Record<string, { color: string; icon: typeof MapPin }> = {
+    toilets: { color: '#0284c7', icon: Toilet },
+    restaurant: { color: '#ea580c', icon: Utensils },
+    cafe: { color: '#d97706', icon: Coffee },
+    first_aid: { color: '#dc2626', icon: HeartPulse },
+    rental: { color: '#7c3aed', icon: ShoppingBag },
+    viewpoint: { color: '#4f46e5', icon: Camera },
+    parking: { color: '#475569', icon: CircleParking },
+    info: { color: '#0891b2', icon: Info },
+    hotel: { color: '#b45309', icon: Hotel },
+    dressing_room: { color: '#0d9488', icon: Info },
+    other: { color: '#64748b', icon: MapPin },
+};
 
 const getPisteDifficultyColor = (diff?: string | null) => {
     if (!diff) return '#6b7280';
@@ -500,7 +514,11 @@ export default function InteractiveSkiMapNative() {
     const [showOfflineModal, setShowOfflineModal] = useState(false);
     const [mapStyleId, setMapStyleId] = useState<MapStyleId>('outdoor');
     const [showMapStyleModal, setShowMapStyleModal] = useState(false);
-    const [is3DMode, setIs3DMode] = useState(false);
+    const [isPoiEnabled, setIsPoiEnabled] = useState(true);
+    const [selectedPoi, setSelectedPoi] = useState<ResortPOI | null>(null);
+    const [poiCache, setPoiCache] = useState<Record<string, ResortPOI[]>>({});
+    const fetchingPoiIds = useRef(new Set<string>());
+    const failedPoiIds = useRef(new Set<string>());
 
     // Ski Routing State
     const [activeRoute, setActiveRoute] = useState<RouteResult | null>(null);
@@ -589,36 +607,12 @@ export default function InteractiveSkiMapNative() {
         pitch: 0
     });
 
-    const toggle3DMode = useCallback((forced?: boolean) => {
-        setIs3DMode((prev) => {
-            const next = typeof forced === 'boolean' ? forced : !prev;
-            const targetPitch = next ? 55 : 0;
-            setViewState((v) => {
-                try {
-                    cameraRef.current?.easeTo({
-                        center: [v.longitude, v.latitude],
-                        pitch: targetPitch,
-                        bearing: next ? v.bearing : 0,
-                        duration: 600,
-                    });
-                } catch {}
-                return { ...v, pitch: targetPitch, bearing: next ? v.bearing : 0 };
-            });
-            AsyncStorage.setItem('PREF_MAP_3D', String(next)).catch(() => {});
-            return next;
-        });
-    }, []);
-
     useEffect(() => {
         const loadMapStyle = async () => {
             try {
                 const saved = await AsyncStorage.getItem(MAP_STYLE_STORAGE_KEY);
                 if (saved && ['outdoor', 'topo', 'satellite', 'streets', 'dark'].includes(saved)) {
                     setMapStyleId(saved as MapStyleId);
-                }
-                const saved3D = await AsyncStorage.getItem('PREF_MAP_3D');
-                if (saved3D === 'true') {
-                    setIs3DMode(true);
                 }
             } catch {}
         };
@@ -631,6 +625,7 @@ export default function InteractiveSkiMapNative() {
         downloadingProgress,
         downloadRegion,
         deletePack,
+        refreshPacks,
     } = useOfflineMaps(getMapStyleValue(mapStyleId) as any);
 
     const isSnowLayer = mapStyleId === 'outdoor';
@@ -746,9 +741,11 @@ export default function InteractiveSkiMapNative() {
         zoom: number,
         bounds?: { minLon: number; minLat: number; maxLon: number; maxLat: number }
     ) => {
-        if (mapStyleId !== 'outdoor') {
+        if (mapStyleId !== 'outdoor' && (!isPoiEnabled || searchParams.sessionId)) {
             setIsLoadingResorts(false);
             setResorts([]);
+            lastFetchedCenterRef.current = null;
+            lastFetchedBoundsRef.current = null;
             return;
         }
 
@@ -996,7 +993,7 @@ export default function InteractiveSkiMapNative() {
                 }
             }
         }
-    }, [networkState, packs, mapStyleId]);
+    }, [networkState, packs, mapStyleId, isPoiEnabled, searchParams.sessionId]);
 
     useEffect(() => {
         const rawLat = searchParams.lat;
@@ -1105,10 +1102,12 @@ export default function InteractiveSkiMapNative() {
     }, [searchParams.sessionId, token, applyExternalCameraMove]);
 
     useEffect(() => {
-        if (mapStyleId !== 'outdoor') {
+        if (mapStyleId !== 'outdoor' && (!isPoiEnabled || searchParams.sessionId)) {
             queueMicrotask(() => {
                 setIsLoadingResorts(false);
                 setResorts([]);
+                lastFetchedCenterRef.current = null;
+                lastFetchedBoundsRef.current = null;
             });
             return;
         }
@@ -1141,7 +1140,54 @@ export default function InteractiveSkiMapNative() {
 
         const timeout = setTimeout(loadInitial, 350);
         return () => clearTimeout(timeout);
-    }, [viewState.latitude, viewState.longitude, viewState.zoom, token, networkState, searchParams.sessionId, mapStyleId]);
+    }, [viewState.latitude, viewState.longitude, viewState.zoom, token, networkState, searchParams.sessionId, mapStyleId, isPoiEnabled]);
+
+    useEffect(() => {
+        if (networkState?.isConnected !== false && networkState?.isInternetReachable !== false) {
+            failedPoiIds.current.clear();
+        }
+    }, [networkState?.isConnected, networkState?.isInternetReachable]);
+
+    useEffect(() => {
+        if (!isPoiEnabled || viewState.zoom < 11 || searchParams.sessionId ||
+            networkState?.isConnected === false || networkState?.isInternetReachable === false) return;
+
+        const candidates = selectedResort ? [...resorts, selectedResort] : resorts;
+        candidates.forEach((resort) => {
+            if (!resort.ID || Array.isArray(resort.pois) || poiCache[resort.ID] ||
+                fetchingPoiIds.current.has(resort.ID) || failedPoiIds.current.has(resort.ID)) return;
+
+            const id = resort.ID;
+            fetchingPoiIds.current.add(id);
+            api.get<ResortPOI[] | null>(`/resorts/by-id/${id}/pois`)
+                .then(({ data }) => {
+                    if (data !== null && !Array.isArray(data)) {
+                        throw new Error('Invalid POI response');
+                    }
+                    setPoiCache((prev) => ({ ...prev, [id]: data ?? [] }));
+                })
+                .catch((error) => {
+                    failedPoiIds.current.add(id);
+                    console.error('Error fetching resort POIs:', id, error);
+                })
+                .finally(() => fetchingPoiIds.current.delete(id));
+        });
+    }, [isPoiEnabled, viewState.zoom, searchParams.sessionId, networkState?.isConnected,
+        networkState?.isInternetReachable, resorts, selectedResort, poiCache]);
+
+    const allVisiblePois = useMemo(() => {
+        const pois = new Map<string, ResortPOI>();
+        const candidates = selectedResort ? [...resorts, selectedResort] : resorts;
+        candidates.forEach((resort) => {
+            (resort.pois ?? poiCache[resort.ID] ?? []).forEach((poi) => {
+                if (poi?.id && poi.category?.toLowerCase() !== 'parking_space' &&
+                    Number.isFinite(poi.latitude) && Number.isFinite(poi.longitude)) {
+                    pois.set(poi.id, poi);
+                }
+            });
+        });
+        return Array.from(pois.values());
+    }, [resorts, selectedResort, poiCache]);
 
     const pisteCasingStyle: any = {
         id: 'piste-casing',
@@ -1347,7 +1393,7 @@ export default function InteractiveSkiMapNative() {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
             'line-color': '#8e44ad',
-            'line-width': 5
+            'line-width': 6
         }
     };
 
@@ -2082,6 +2128,7 @@ export default function InteractiveSkiMapNative() {
                 onPress={handleNativeMapPress}
                 attribution={false}
                 logo={false}
+                androidView="texture"
                 onDidFinishRenderingMapFully={() => {
                     if (!isFetchingRef.current) {
                         setIsLoadingResorts(false);
@@ -2102,24 +2149,15 @@ export default function InteractiveSkiMapNative() {
                     encoding="terrarium"
                     tileSize={256}
                     maxzoom={14}
-                />
-
-                <NativeRasterSource
-                    id="terrain-hillshade-source"
-                    tiles={[
-                        'https://server.arcgisonline.com/ArcGIS/rest/services/Elevation/World_Hillshade/MapServer/tile/{z}/{y}/{x}',
-                    ]}
-                    tileSize={256}
-                    maxzoom={17}
                 >
                     <NativeLayer
                         id="terrain-hillshade-layer"
-                        type="raster"
-                        style={{
-                            rasterOpacity: is3DMode ? 0.38 : 0.18,
+                        type="hillshade"
+                        paint={{
+                            'hillshade-exaggeration': 0.3,
                         }}
                     />
-                </NativeRasterSource>
+                </NativeRasterDEMSource>
                 {!searchParams.sessionId && isSnowLayer && (resorts || []).filter(r => Boolean(r && r.ID)).map((resort) => (
                     <NativeMarker
                         key={resort.ID}
@@ -2152,6 +2190,28 @@ export default function InteractiveSkiMapNative() {
                     </NativeMarker>
                 ))}
 
+                {!searchParams.sessionId && isPoiEnabled && viewState.zoom >= 11 && allVisiblePois.map((poi) => {
+                    const config = POI_CATEGORY_CONFIG[poi.category] || POI_CATEGORY_CONFIG.other;
+                    const Icon = config.icon;
+                    return (
+                        <NativeMarker
+                            key={poi.id}
+                            id={`poi-${poi.id}`}
+                            lngLat={[poi.longitude, poi.latitude]}
+                            onPress={() => setSelectedPoi(poi)}
+                        >
+                            <TouchableOpacity
+                                accessibilityRole="button"
+                                accessibilityLabel={poi.name}
+                                onPress={() => setSelectedPoi(poi)}
+                                style={[styles.poiMarker, { backgroundColor: config.color }]}
+                            >
+                                <Icon size={14} color="#ffffff" />
+                            </TouchableOpacity>
+                        </NativeMarker>
+                    );
+                })}
+
                 {isSnowLayer && viewState.zoom >= 10 && (
                     <>
                         <NativeGeoJSONSource id="piste-areas-source" data={pisteAreasGeoJSON} onPress={handleNativeFeaturePress}>
@@ -2176,6 +2236,8 @@ export default function InteractiveSkiMapNative() {
                 {trackPoints.length > 0 && (
                     <>
                         <NativeGeoJSONSource id="track-source" data={trackGeoJSON}>
+                            <NativeLayer {...trackOuterCasingStyle} />
+                            <NativeLayer {...trackInnerCasingStyle} />
                             <NativeLayer {...trackLineStyle} />
                         </NativeGeoJSONSource>
                         {(hoveredRun || selectedRun) && (
@@ -2348,9 +2410,9 @@ export default function InteractiveSkiMapNative() {
                         style={styles.downloadButton}
                     >
                         <Download size={18} color={colors.primary} />
-                        {packs.length > 0 && (
+                        {/* {packs.length > 0 && (
                             <View style={styles.indicatorDot} />
-                        )}
+                        )} */}
                     </TouchableOpacity>
 
                     <TouchableOpacity
@@ -2379,17 +2441,6 @@ export default function InteractiveSkiMapNative() {
                         <Flag size={18} color={meetingPoints.length > 0 ? '#d97706' : colors.primary} />
                     </TouchableOpacity>
 
-                    <TouchableOpacity
-                        onPress={() => toggle3DMode()}
-                        style={[
-                            styles.dim3dButton,
-                            is3DMode && { backgroundColor: colors.primary, borderColor: colors.primary }
-                        ]}
-                    >
-                        <Text style={[styles.dim3dButtonText, is3DMode && { color: '#FFFFFF' }]}>
-                            {is3DMode ? '3D' : '2D'}
-                        </Text>
-                    </TouchableOpacity>
                 </>
             )}
 
@@ -2401,8 +2452,12 @@ export default function InteractiveSkiMapNative() {
                 visible={showMapStyleModal}
                 onClose={() => setShowMapStyleModal(false)}
                 selectedStyle={mapStyleId}
-                is3DMode={is3DMode}
-                onToggle3D={(enabled) => toggle3DMode(enabled)}
+                isPoiEnabled={isPoiEnabled}
+                onTogglePoi={(enabled) => {
+                    if (enabled) failedPoiIds.current.clear();
+                    else setSelectedPoi(null);
+                    setIsPoiEnabled(enabled);
+                }}
                 onSelect={async (newStyle) => {
                     setMapStyleId(newStyle);
                     try {
@@ -2419,6 +2474,7 @@ export default function InteractiveSkiMapNative() {
                     downloadProgress={downloadingProgress}
                     onDownloadCurrentArea={handleDownloadCurrentView}
                     onDeletePack={deletePack}
+                    onRefreshPacks={refreshPacks}
                     currentResortName={selectedResort?.Name}
                     currentResortId={selectedResort?.ID}
                     mapStyleUrl={getMapStyleValue(mapStyleId) as string}
@@ -2483,8 +2539,26 @@ export default function InteractiveSkiMapNative() {
                 }}
             />
 
-            {!searchParams.sessionId && selectedResort && (
+            {!searchParams.sessionId && selectedResort && !(isPoiEnabled && viewState.zoom >= 11 && selectedPoi) && (
                 <ResortDetailPanel resort={selectedResort} onClose={() => setSelectedResort(null)} />
+            )}
+
+            {!searchParams.sessionId && isPoiEnabled && viewState.zoom >= 11 && selectedPoi && (
+                <View style={styles.poiDetail}>
+                    <View style={{ flex: 1 }}>
+                        <Text style={styles.poiDetailTitle}>{selectedPoi.name}</Text>
+                        {selectedPoi.tags?.opening_hours && (
+                            <Text style={styles.poiDetailHours}>{String(selectedPoi.tags.opening_hours)}</Text>
+                        )}
+                    </View>
+                    <TouchableOpacity
+                        accessibilityRole="button"
+                        accessibilityLabel={t('close', 'Cerrar')}
+                        onPress={() => setSelectedPoi(null)}
+                    >
+                        <X size={20} color={colors.textSecondary} />
+                    </TouchableOpacity>
+                </View>
             )}
 
             <RouteOriginModal
@@ -3027,32 +3101,10 @@ const getStyles = (colors: typeof LIGHT_COLORS) => StyleSheet.create({
         alignItems: 'center',
         ...SHADOWS.md,
     },
-    dim3dButton: {
-        position: 'absolute',
-        bottom: 16,
-        left: 160,
-        zIndex: 50,
-        backgroundColor: colors.card,
-        borderWidth: 1,
-        borderColor: colors.border,
-        paddingHorizontal: 12,
-        paddingVertical: 11,
-        borderRadius: BORDER_RADIUS.md,
-        flexDirection: 'row',
-        alignItems: 'center',
-        justifyContent: 'center',
-        minWidth: 42,
-        ...SHADOWS.md,
-    },
-    dim3dButtonText: {
-        fontSize: 12,
-        fontWeight: 'bold',
-        color: colors.primary,
-    },
     meetingPointButton: {
         position: 'absolute',
         bottom: 16,
-        left: 210,
+        left: 160,
         zIndex: 50,
         backgroundColor: colors.card,
         borderWidth: 1,
@@ -3213,6 +3265,42 @@ const getStyles = (colors: typeof LIGHT_COLORS) => StyleSheet.create({
         flexDirection: 'column',
         alignItems: 'center',
         justifyContent: 'center',
+    },
+    poiMarker: {
+        width: 28,
+        height: 28,
+        borderRadius: BORDER_RADIUS.round,
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderWidth: 2,
+        borderColor: '#ffffff',
+        ...SHADOWS.sm,
+    },
+    poiDetail: {
+        position: 'absolute',
+        bottom: 76,
+        left: SPACING.md,
+        right: SPACING.md,
+        flexDirection: 'row',
+        alignItems: 'center',
+        gap: SPACING.sm,
+        padding: SPACING.md,
+        borderRadius: BORDER_RADIUS.md,
+        backgroundColor: colors.card,
+        borderWidth: 1,
+        borderColor: colors.border,
+        zIndex: 100,
+        ...SHADOWS.md,
+    },
+    poiDetailTitle: {
+        color: colors.textPrimary,
+        fontWeight: '700',
+        fontSize: 14,
+    },
+    poiDetailHours: {
+        color: colors.textSecondary,
+        fontSize: 12,
+        marginTop: 4,
     },
     markerPin: {
         width: 24,

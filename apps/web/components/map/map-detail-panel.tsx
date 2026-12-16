@@ -1,6 +1,7 @@
 import { Lift, Piste } from 'models/ski-resort.model';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { View, Text, TouchableOpacity, ScrollView, Platform, processColor, StyleSheet, Modal } from 'react-native';
+import { View, Text, TouchableOpacity, ScrollView, Platform, processColor, StyleSheet } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { X, Maximize2, Navigation, Compass, Crosshair, Flag, Layers } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';

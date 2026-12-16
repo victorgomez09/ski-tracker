@@ -271,45 +271,45 @@ export const getPersistedTrackingState = async (): Promise<PersistedTrackingStat
 };
 
 export const persistTrackingStart = async (resortId?: string, activityType?: string) => {
-  const now = Date.now().toString();
+  const now = Date.now();
   await Promise.all([
     AsyncStorage.setItem(TRACKING_STORAGE_KEYS.IS_ACTIVE, 'true'),
     AsyncStorage.setItem(TRACKING_STORAGE_KEYS.IS_PAUSED, 'false'),
-    AsyncStorage.setItem(TRACKING_STORAGE_KEYS.START_TIME, now),
+    AsyncStorage.setItem(TRACKING_STORAGE_KEYS.START_TIME, now.toString()),
     AsyncStorage.setItem(TRACKING_STORAGE_KEYS.ACCUMULATED_PAUSED_MS, '0'),
     AsyncStorage.removeItem(TRACKING_STORAGE_KEYS.PAUSED_TIME),
     resortId ? AsyncStorage.setItem(TRACKING_STORAGE_KEYS.RESORT_ID, resortId) : AsyncStorage.removeItem(TRACKING_STORAGE_KEYS.RESORT_ID),
     activityType ? AsyncStorage.setItem(TRACKING_STORAGE_KEYS.ACTIVITY_TYPE, activityType) : AsyncStorage.removeItem(TRACKING_STORAGE_KEYS.ACTIVITY_TYPE),
   ]);
+  return now;
 };
 
 export const persistTrackingPause = async () => {
-  const now = Date.now().toString();
+  const now = Date.now();
   await Promise.all([
     AsyncStorage.setItem(TRACKING_STORAGE_KEYS.IS_PAUSED, 'true'),
-    AsyncStorage.setItem(TRACKING_STORAGE_KEYS.PAUSED_TIME, now),
+    AsyncStorage.setItem(TRACKING_STORAGE_KEYS.PAUSED_TIME, now.toString()),
   ]);
+  return now;
 };
 
 export const persistTrackingResume = async () => {
-  try {
-    const pausedTimeStr = await AsyncStorage.getItem(TRACKING_STORAGE_KEYS.PAUSED_TIME);
-    const accumulatedPausedMsStr = await AsyncStorage.getItem(TRACKING_STORAGE_KEYS.ACCUMULATED_PAUSED_MS);
+  const pausedTimeStr = await AsyncStorage.getItem(TRACKING_STORAGE_KEYS.PAUSED_TIME);
+  const accumulatedPausedMsStr = await AsyncStorage.getItem(TRACKING_STORAGE_KEYS.ACCUMULATED_PAUSED_MS);
 
-    let accumulated = accumulatedPausedMsStr ? parseInt(accumulatedPausedMsStr, 10) : 0;
-    if (pausedTimeStr) {
-      const pausedTime = parseInt(pausedTimeStr, 10);
-      accumulated += (Date.now() - pausedTime);
-    }
-
-    await Promise.all([
-      AsyncStorage.setItem(TRACKING_STORAGE_KEYS.IS_PAUSED, 'false'),
-      AsyncStorage.setItem(TRACKING_STORAGE_KEYS.ACCUMULATED_PAUSED_MS, accumulated.toString()),
-      AsyncStorage.removeItem(TRACKING_STORAGE_KEYS.PAUSED_TIME),
-    ]);
-  } catch (e) {
-    console.error('Error persisting tracking resume:', e);
+  let accumulated = accumulatedPausedMsStr ? parseInt(accumulatedPausedMsStr, 10) : 0;
+  const now = Date.now();
+  if (pausedTimeStr) {
+    const pausedTime = parseInt(pausedTimeStr, 10);
+    accumulated += Math.max(0, now - pausedTime);
   }
+
+  await Promise.all([
+    AsyncStorage.setItem(TRACKING_STORAGE_KEYS.IS_PAUSED, 'false'),
+    AsyncStorage.setItem(TRACKING_STORAGE_KEYS.ACCUMULATED_PAUSED_MS, accumulated.toString()),
+    AsyncStorage.removeItem(TRACKING_STORAGE_KEYS.PAUSED_TIME),
+  ]);
+  return accumulated;
 };
 
 export const persistTrackingClear = async () => {

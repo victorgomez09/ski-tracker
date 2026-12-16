@@ -2,6 +2,7 @@ import { LngLatBounds, OfflineManager } from '@maplibre/maplibre-react-native';
 import { useCallback, useEffect, useState } from 'react';
 
 export interface OfflinePackInfo {
+    id: string;
     name: string;
     bounds: LngLatBounds; // [[southwestLng, southwestLat], [northeastLng, northeastLat]]
     percentage: number;
@@ -19,6 +20,7 @@ export const useOfflineMaps = (styleURLS: string) => {
         try {
             const offlinePacks = await OfflineManager.getPacks();
             const formattedPacks: OfflinePackInfo[] = offlinePacks.map(pack => ({
+                id: pack.id,
                 name: pack.metadata.name as string,
                 bounds: pack.bounds,
                 percentage: 100,
@@ -69,13 +71,9 @@ export const useOfflineMaps = (styleURLS: string) => {
     }
 
     // Delete a pack
-    const deletePack = async (packName: string) => {
-        try {
-            await OfflineManager.deletePack(packName);
-            await refreshPacks();
-        } catch (error) {
-            console.error(`Error al eliminar la zona ${packName}:`, error);
-        }
+    const deletePack = async (packId: string) => {
+        await OfflineManager.deletePack(packId);
+        setPacks((current) => current.filter((pack) => pack.id !== packId));
     };
 
     return {

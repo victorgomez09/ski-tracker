@@ -1,6 +1,7 @@
 import { ResortDetail } from 'models/ski-resort.model';
 import { ActivityType } from 'models/activity.model';
 import { TrackPoint } from 'tracking/database';
+import type { LayerProps } from '@maplibre/maplibre-react-native';
 
 export const getDistanceFromLatLonInKm = (lat1: number, lon1: number, lat2: number, lon2: number): number => {
     const R = 6371; // Radius of the earth in km
@@ -188,6 +189,20 @@ export const getActivityTrackColor = (activityType?: ActivityType): string => {
     }
 };
 
+export const trackOuterCasingStyle = {
+    id: 'track-outer-casing',
+    type: 'line',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#1e293b', 'line-width': 10, 'line-opacity': 0.9 },
+} satisfies LayerProps;
+
+export const trackInnerCasingStyle = {
+    id: 'track-inner-casing',
+    type: 'line',
+    layout: { 'line-cap': 'round', 'line-join': 'round' },
+    paint: { 'line-color': '#ffffff', 'line-width': 8 },
+} satisfies LayerProps;
+
 export const getTrackLineStyle = (activityType?: ActivityType): any => {
     const color = getActivityTrackColor(activityType);
     return {
@@ -197,8 +212,8 @@ export const getTrackLineStyle = (activityType?: ActivityType): any => {
         layout: { 'line-cap': 'round', 'line-join': 'round' },
         paint: {
             'line-color': color,
-            'line-width': activityType === 'walk' || activityType === 'hike' ? 4 : 5,
-            'line-opacity': 0.85,
+            'line-width': activityType === 'walk' || activityType === 'hike' ? 5 : 6,
+            'line-opacity': 1,
         },
     };
 };

@@ -1,6 +1,5 @@
 import React, { useRef, useState } from 'react';
 import {
-  Modal,
   View,
   Text,
   TouchableOpacity,
@@ -9,6 +8,7 @@ import {
   ActivityIndicator,
   Linking,
 } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { WebView } from 'react-native-webview';
 import { X, ExternalLink, Mountain } from 'lucide-react-native';
 import { useAuth } from '../../context/auth.context';

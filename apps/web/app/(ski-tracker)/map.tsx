@@ -1,5 +1,6 @@
-import { Platform } from 'react-native';
+import { Platform, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useThemeColors } from 'constants/theme';
 
 let MapComponent: React.ComponentType<any>;
 if (Platform.OS === 'web') {
@@ -9,12 +10,15 @@ if (Platform.OS === 'web') {
 }
 
 export default function MapView(props: any) {
+  const colors = useThemeColors();
   return (
     <SafeAreaView
       edges={['top']}
-      style={{ flex: 1, backgroundColor: 'transparent' }}
+      style={{ flex: 1, backgroundColor: colors.primary }}
     >
-      <MapComponent {...props} />
+      <View style={{ flex: 1, overflow: Platform.OS === 'web' ? 'visible' : 'hidden' }}>
+        <MapComponent {...props} />
+      </View>
     </SafeAreaView>
   );
 }

@@ -1,6 +1,5 @@
 import React from 'react';
 import {
-    Modal,
     Platform,
     ScrollView,
     StyleSheet,
@@ -8,6 +7,7 @@ import {
     TouchableOpacity,
     View,
 } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { Check, Compass, MapPin, X } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { BORDER_RADIUS, SHADOWS, SPACING, useThemeColors } from 'constants/theme';

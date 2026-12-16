@@ -41,6 +41,8 @@ v
 * [x] **Buffer Local y Reintentos:** Guardar temporalmente los puntos en almacenamiento local (`AsyncStorage` o SQLite) por si el esquiador pierde cobertura en la montaña, enviándolos al recuperar conexión.
 * [ ] **Controles de Sesión en la UI:** Pantalla o botón flotante para "Iniciar Actividad", "Pausar/Reanudar" y "Finalizar Sesión".
 
+El tiempo del HUD se calcula con las marcas de inicio y pausa guardadas, por lo que se actualiza al volver del segundo plano y excluye las pausas. La batería se lee del dispositivo al volver a primer plano y cada 15 segundos mientras la app está activa; si no está disponible, se muestra `--`.
+
 ---
 
 ### Fase 2: Ingesta y Almacenamiento en Backend

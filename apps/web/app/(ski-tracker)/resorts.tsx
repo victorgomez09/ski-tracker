@@ -14,7 +14,6 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { useTranslation } from 'react-i18next';
 import {
   ActivityIndicator,
-  Modal,
   Platform,
   ScrollView,
   StyleSheet,
@@ -25,6 +24,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 
+import { AppModal as Modal } from 'components/app-modal';
 import { OfflineMapsModal } from 'components/map/offline-maps-panel';
 import { ResortLogo } from 'components/resorts/resort-logo';
 import { SkiinfoResortDetail } from 'components/resorts/skiinfo-resort-detail';

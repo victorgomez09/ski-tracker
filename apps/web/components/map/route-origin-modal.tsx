@@ -1,13 +1,13 @@
 import React from 'react';
 import {
     ActivityIndicator,
-    Modal,
     Platform,
     StyleSheet,
     Text,
     TouchableOpacity,
     View,
 } from 'react-native';
+import { AppModal as Modal } from 'components/app-modal';
 import { Crosshair, MapPin, Navigation, X } from 'lucide-react-native';
 import { useTranslation } from 'react-i18next';
 import { BORDER_RADIUS, LIGHT_COLORS, SHADOWS, SPACING, useThemeColors } from '../../constants/theme';

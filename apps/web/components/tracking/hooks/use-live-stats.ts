@@ -14,12 +14,12 @@ export interface LiveStats {
     currentPaceMinutesPerKm?: number; // min/km for walk/hike
 }
 
-export const formatDuration = (seconds: number): string => {
+export const formatDuration = (seconds: number, showSecondsWhenHours = false): string => {
     const h = Math.floor(seconds / 3600);
     const m = Math.floor((seconds % 3600) / 60);
     const s = Math.floor(seconds % 60);
     if (h > 0) {
-        return `${h}h ${m}m`;
+        return showSecondsWhenHours ? `${h}h ${m}m ${s}s` : `${h}h ${m}m`;
     }
     return `${m}m ${s}s`;
 };
@@ -49,7 +49,7 @@ export const useLiveStats = (
         const latest = trackPoints.length > 0 ? trackPoints[trackPoints.length - 1] : null;
 
         let totalDistance = 0;
-        let maxSpeed = 0;
+        let maxSpeed = trackPoints[0]?.speed ?? 0;
         let gain = 0;
         let loss = 0;
 

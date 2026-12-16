@@ -19,7 +19,7 @@ help: ## Show this help
 # Development
 # ============================================================================
 dev: docker-up ## Start full dev environment
-	@$(MAKE) -j3 dev-api dev-web dev-explorer-app
+	@$(MAKE) -j3 dev-api dev-web
 
 dev-api: docker-up ## Start Go API with hot reload
 	cd $(API_DIR) && air

@@ -14,6 +14,7 @@ import {
 import React, { useCallback, useEffect, useState } from 'react';
 import { ScrollView, StyleSheet, Text, TextInput, TouchableOpacity, View } from 'react-native';
 import { useTranslation } from 'react-i18next';
+import { useToast } from 'context/toast.context';
 import { BORDER_RADIUS, COLORS, SHADOWS, SPACING } from '../../constants/theme';
 import { OfflineIndexItem, offlineResortService } from '../../services/offline-resort.service';
 
@@ -23,7 +24,8 @@ interface OfflineMapsModalProps {
     downloadingPack: string | null;
     downloadProgress: number;
     onDownloadCurrentArea: (customName: string) => void;
-    onDeletePack: (packName: string) => void;
+    onDeletePack: (packId: string) => Promise<void> | void;
+    onRefreshPacks?: () => Promise<void>;
     currentResortName?: string;
     currentResortId?: string;
     mapStyleUrl?: string;
@@ -37,17 +39,20 @@ export const OfflineMapsModal = ({
     downloadProgress,
     onDownloadCurrentArea,
     onDeletePack,
+    onRefreshPacks,
     currentResortName,
     currentResortId,
     mapStyleUrl,
     onDownloadFullResort,
 }: OfflineMapsModalProps) => {
     const { t } = useTranslation();
+    const { showToast } = useToast();
     const [zoneName, setZoneName] = useState(currentResortName || t('zona_esqui', 'Zona de esquí'));
     const [activeTab, setActiveTab] = useState<'download' | 'manage'>('download');
     const [offlineResorts, setOfflineResorts] = useState<OfflineIndexItem[]>([]);
     const [isDownloadingResort, setIsDownloadingResort] = useState(false);
     const [resortDownloadProgress, setResortDownloadProgress] = useState(0);
+    const [isDeleting, setIsDeleting] = useState(false);
 
     const refreshOfflineResorts = useCallback(async () => {
         try {
@@ -87,6 +92,7 @@ export const OfflineMapsModal = ({
                 );
             }
             await refreshOfflineResorts();
+            await onRefreshPacks?.();
         } catch (e) {
             console.error('Failed to download full resort pack:', e);
         } finally {
@@ -96,15 +102,35 @@ export const OfflineMapsModal = ({
     };
 
     const handleDeleteOfflineResort = async (resortId: string) => {
+        setIsDeleting(true);
         try {
             await offlineResortService.deleteOfflineResort(resortId);
             await refreshOfflineResorts();
+            await onRefreshPacks?.();
         } catch (e) {
             console.error('Failed to delete offline resort:', e);
+            showToast(t('offline_delete_error', 'No se pudo eliminar la descarga offline.'), 'error');
+        } finally {
+            setIsDeleting(false);
         }
     };
 
-    const totalOfflineItems = offlineResorts.length + packs.length;
+    const handleDeletePack = async (packId: string) => {
+        setIsDeleting(true);
+        try {
+            await onDeletePack(packId);
+        } catch (e) {
+            console.error('Failed to delete offline map area:', e);
+            showToast(t('offline_delete_error', 'No se pudo eliminar la descarga offline.'), 'error');
+        } finally {
+            setIsDeleting(false);
+        }
+    };
+
+    const standalonePacks = packs.filter(
+        (pack) => !offlineResorts.some((resort) => resort.tilePackName === pack.name)
+    );
+    const totalOfflineItems = offlineResorts.length + standalonePacks.length;
 
     return (
         <View style={styles.overlay}>
@@ -271,6 +297,9 @@ export const OfflineMapsModal = ({
                                         <TouchableOpacity
                                             onPress={() => handleDeleteOfflineResort(resort.id)}
                                             style={styles.deleteButton}
+                                            disabled={isDeleting}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`${t('delete_area', 'Eliminar Zona')}: ${resort.name}`}
                                         >
                                             <Trash2 size={14} color={COLORS.danger} />
                                         </TouchableOpacity>
@@ -280,13 +309,13 @@ export const OfflineMapsModal = ({
                         )}
 
                         {/* Lista de Zonas Libres Descargadas */}
-                        {packs.length > 0 && (
+                        {standalonePacks.length > 0 && (
                             <View style={styles.manageSection}>
                                 <Text style={styles.sectionTitle}>
                                     {t('zonas_mapa_libres', 'Cuadrantes de Mapa Guardados')}
                                 </Text>
-                                {packs.map((pack) => (
-                                    <View key={pack.name} style={styles.packItem}>
+                                {standalonePacks.map((pack) => (
+                                    <View key={pack.id} style={styles.packItem}>
                                         <View style={styles.packInfo}>
                                             <Layers size={16} color={COLORS.primary} />
                                             <View style={styles.packDetails}>
@@ -296,8 +325,11 @@ export const OfflineMapsModal = ({
                                         </View>
 
                                         <TouchableOpacity
-                                            onPress={() => onDeletePack(pack.name)}
+                                            onPress={() => handleDeletePack(pack.id)}
                                             style={styles.deleteButton}
+                                            disabled={isDeleting}
+                                            accessibilityRole="button"
+                                            accessibilityLabel={`${t('delete_area', 'Eliminar Zona')}: ${pack.name}`}
                                         >
                                             <Trash2 size={14} color={COLORS.danger} />
                                         </TouchableOpacity>

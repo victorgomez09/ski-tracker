@@ -204,21 +204,25 @@ class OfflineResortManager {
      */
     async deleteOfflineResort(resortId: string): Promise<void> {
         try {
+            const rawIndex = await AsyncStorage.getItem(STORAGE_INDEX_KEY);
+            const index: OfflineIndexItem[] = rawIndex ? JSON.parse(rawIndex) : [];
+            if (!Array.isArray(index)) {
+                throw new Error('Invalid offline resorts index');
+            }
             const raw = await AsyncStorage.getItem(`${STORAGE_PREFIX}${resortId}`);
-            if (raw) {
-                const pack: OfflineResortPack = JSON.parse(raw);
-                if (pack.tilePackName && Platform.OS !== 'web') {
-                    try {
-                        const { OfflineManager } = await import('@maplibre/maplibre-react-native');
-                        await OfflineManager.deletePack(pack.tilePackName);
-                    } catch (err) {
-                        console.warn('Could not delete MapLibre tile pack:', err);
+            const pack: OfflineResortPack | null = raw ? JSON.parse(raw) : null;
+            const tilePackName = pack?.tilePackName || index.find((item) => item.id === resortId)?.tilePackName;
+            if (tilePackName && Platform.OS !== 'web') {
+                const { OfflineManager } = await import('@maplibre/maplibre-react-native');
+                const tilePacks = await OfflineManager.getPacks();
+                for (const tilePack of tilePacks) {
+                    if (tilePack.metadata.name === tilePackName) {
+                        await OfflineManager.deletePack(tilePack.id);
                     }
                 }
             }
 
             await AsyncStorage.removeItem(`${STORAGE_PREFIX}${resortId}`);
-            const index = await this.getIndex();
             const filtered = index.filter((i) => i.id !== resortId);
             await AsyncStorage.setItem(STORAGE_INDEX_KEY, JSON.stringify(filtered));
         } catch (e) {
