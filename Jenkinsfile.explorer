@@ -8,10 +8,16 @@ pipeline {
 
     stages {
         stage('Install & Build Check') {
+            agent {
+                docker {
+                    image 'node:22'
+                    args '-u root'
+                }
+            }
             steps {
                 dir("${EXPLORER_DIR}") {
                     echo 'Installing dependencies and running TypeScript + Vite build...'
-                    sh '(npm install --frozen-lockfile || npm install) && npm run build'
+                    sh 'corepack enable && pnpm install --frozen-lockfile && pnpm run build'
                 }
             }
         }
