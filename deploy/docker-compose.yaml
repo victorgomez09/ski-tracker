@@ -70,6 +70,9 @@ services:
     restart: unless-stopped
     ports:
       - "${EXPLORER_PORT:-5174}:80"
+    depends_on:
+      api:
+        condition: service_started
 
 volumes:
   minio_tracker:
