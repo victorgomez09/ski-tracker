@@ -173,10 +173,10 @@ const FALLBACK_RESORTS_CATALOG: ResortSummary[] = [
 export class ResortDataService {
   private static activeResort: ResortDataPayload | null = null;
 
-  /** Obtiene la URL base del backend Go (desde query string `?apiBaseUrl=` o fallback local). */
+  /** Obtiene la URL base del backend Go (desde query string `?apiBaseUrl=` o la API de producción). */
   public static getApiBaseUrl(): string {
     const params = new URLSearchParams(window.location.search);
-    return params.get('apiBaseUrl') || 'http://localhost:8082';
+    return params.get('apiBaseUrl') || 'https://ski-explorer.viti-tech.es';
   }
 
   /** Devuelve los datos de la estación actualmente cargada o `null` si aún no se ha elegido ninguna. */

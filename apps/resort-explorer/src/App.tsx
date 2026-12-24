@@ -119,7 +119,7 @@ export const App: React.FC = () => {
     const urlParams = new URLSearchParams(window.location.search);
     const urlToken = urlParams.get('token');
     const urlRoomId = urlParams.get('roomId');
-    const urlApiBase = (urlParams.get('apiBaseUrl') || 'http://localhost:8082').replace(/\/$/, '');
+    const urlApiBase = (urlParams.get('apiBaseUrl') || 'https://ski-explorer.viti-tech.es').replace(/\/$/, '');
 
     if (urlToken) {
       const auth = {
@@ -140,7 +140,7 @@ export const App: React.FC = () => {
     Bridge.on('SET_MULTIPLAYER_AUTH', (payload: any) => {
       if (!mounted || !payload?.token) return;
       const auth = {
-        apiBaseUrl: (payload.apiBaseUrl || 'http://localhost:8082').replace(/\/$/, ''),
+        apiBaseUrl: (payload.apiBaseUrl || 'https://ski-explorer.viti-tech.es').replace(/\/$/, ''),
         token: payload.token,
         playerName: payload.playerName,
       };
