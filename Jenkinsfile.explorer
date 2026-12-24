@@ -11,7 +11,7 @@ pipeline {
             steps {
                 dir("${EXPLORER_DIR}") {
                     echo 'Installing dependencies and running TypeScript + Vite build...'
-                    sh '(pnpm install --frozen-lockfile || pnpm install) && pnpm build'
+                    sh '(npm install --frozen-lockfile || npm install) && npm run build'
                 }
             }
         }
