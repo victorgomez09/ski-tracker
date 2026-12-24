@@ -66,6 +66,8 @@ export interface ResortDataPayload {
   pois?: OSMResortPOI[];
 }
 
+export const RESORT_EXPLORER_API_BASE_URL = 'https://ski-explorer.viti-tech.es';
+
 const FALLBACK_RESORTS_CATALOG: ResortSummary[] = [
   {
     id: 'valdesqui',
@@ -173,10 +175,9 @@ const FALLBACK_RESORTS_CATALOG: ResortSummary[] = [
 export class ResortDataService {
   private static activeResort: ResortDataPayload | null = null;
 
-  /** Obtiene la URL base del backend Go (desde query string `?apiBaseUrl=` o la API de producción). */
+  /** Devuelve la URL fija del backend Go. */
   public static getApiBaseUrl(): string {
-    const params = new URLSearchParams(window.location.search);
-    return params.get('apiBaseUrl') || 'https://ski-explorer.viti-tech.es';
+    return RESORT_EXPLORER_API_BASE_URL;
   }
 
   /** Devuelve los datos de la estación actualmente cargada o `null` si aún no se ha elegido ninguna. */

@@ -8,7 +8,10 @@ import {
 } from './engine/SceneManager';
 import { Bridge } from './engine/Bridge';
 import type { GraphicsConfig, QualityPreset } from './engine/GraphicsSettings';
-import type { ResortDataPayload } from './engine/ResortDataService';
+import {
+  RESORT_EXPLORER_API_BASE_URL,
+  type ResortDataPayload,
+} from './engine/ResortDataService';
 import { ShaderDrawer } from './components/ShaderDrawer';
 import {
   GraphicsModal,
@@ -119,11 +122,10 @@ export const App: React.FC = () => {
     const urlParams = new URLSearchParams(window.location.search);
     const urlToken = urlParams.get('token');
     const urlRoomId = urlParams.get('roomId');
-    const urlApiBase = (urlParams.get('apiBaseUrl') || 'https://ski-explorer.viti-tech.es').replace(/\/$/, '');
 
     if (urlToken) {
       const auth = {
-        apiBaseUrl: urlApiBase,
+        apiBaseUrl: RESORT_EXPLORER_API_BASE_URL,
         token: urlToken,
         playerName: urlParams.get('playerName') || undefined,
       };
@@ -140,7 +142,7 @@ export const App: React.FC = () => {
     Bridge.on('SET_MULTIPLAYER_AUTH', (payload: any) => {
       if (!mounted || !payload?.token) return;
       const auth = {
-        apiBaseUrl: (payload.apiBaseUrl || 'https://ski-explorer.viti-tech.es').replace(/\/$/, ''),
+        apiBaseUrl: RESORT_EXPLORER_API_BASE_URL,
         token: payload.token,
         playerName: payload.playerName,
       };

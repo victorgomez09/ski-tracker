@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import type { SceneManager } from '../engine/SceneManager';
 import type { PeerSummary } from '../engine/MultiplayerManager';
+import { RESORT_EXPLORER_API_BASE_URL } from '../engine/ResortDataService';
 
 export interface MultiplayerAuth {
   apiBaseUrl: string;
@@ -154,7 +155,7 @@ export function useMultiplayerSession(
       } else {
         // Fallback si permites conexión manual sin token
         manager.connectMultiplayer({
-          apiBaseUrl: '',
+          apiBaseUrl: RESORT_EXPLORER_API_BASE_URL,
           token: '',
           roomId: cleanCode,
           resortId,
