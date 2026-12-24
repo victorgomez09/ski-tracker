@@ -169,6 +169,7 @@ export interface AlpineSnowUniforms {
   uSunColor: { value: THREE.Color };
   uPisteData: { value: THREE.DataTexture };
   uPisteField: { value: THREE.DataTexture };
+  uPisteContinuity: { value: THREE.DataTexture };
   uPisteColor: { value: THREE.DataTexture };
   uTerrainSize: { value: THREE.Vector2 };
   uSnowBright: { value: THREE.Color };
@@ -206,6 +207,36 @@ export function createAlpineSnowMaterial(
   snowUniforms: AlpineSnowUniforms,
   wireframe = false
 ): THREE.MeshStandardMaterial {
+  const detailUniforms = {
+    uSnowDetailColor: { value: new THREE.Texture() },
+    uSnowDetailNormal: { value: new THREE.Texture() },
+    uSnowDetailColorReady: { value: 0 },
+    uSnowDetailNormalReady: { value: 0 },
+  };
+  const loader = new THREE.TextureLoader();
+  const loadDetail = (url: string, isColor: boolean) => {
+    const texture = loader.load(
+      url,
+      () => {
+        if (isColor) detailUniforms.uSnowDetailColorReady.value = 1;
+        else detailUniforms.uSnowDetailNormalReady.value = 1;
+      },
+      undefined,
+      (error) => console.error('No se pudo cargar la textura de nieve:', url, error)
+    );
+    texture.wrapS = texture.wrapT = THREE.RepeatWrapping;
+    if (isColor) texture.colorSpace = THREE.SRGBColorSpace;
+    return texture;
+  };
+  detailUniforms.uSnowDetailColor.value = loadDetail(
+    new URL('../assets/snow/snow_02_diff_1k.jpg', import.meta.url).href,
+    true
+  );
+  detailUniforms.uSnowDetailNormal.value = loadDetail(
+    new URL('../assets/snow/snow_02_nor_gl_1k.jpg', import.meta.url).href,
+    false
+  );
+
   const mat = new THREE.MeshStandardMaterial({
     color: 0xffffff,
     roughness: 0.85,
@@ -213,10 +244,10 @@ export function createAlpineSnowMaterial(
     wireframe,
   });
 
-  mat.customProgramCacheKey = () => 'valdesqui-alpine-snow-v4';
+  mat.customProgramCacheKey = () => 'valdesqui-alpine-snow-v8';
 
   mat.onBeforeCompile = (shader) => {
-    Object.assign(shader.uniforms, snowUniforms);
+    Object.assign(shader.uniforms, snowUniforms, detailUniforms);
 
     shader.vertexShader = shader.vertexShader.replace(
       '#include <common>',
@@ -240,7 +271,12 @@ export function createAlpineSnowMaterial(
         uniform vec3 uSunColor;
         uniform sampler2D uPisteData;
         uniform sampler2D uPisteField;
+        uniform sampler2D uPisteContinuity;
         uniform sampler2D uPisteColor;
+        uniform sampler2D uSnowDetailColor;
+        uniform sampler2D uSnowDetailNormal;
+        uniform float uSnowDetailColorReady;
+        uniform float uSnowDetailNormalReady;
         uniform vec2 uTerrainSize;
         uniform vec3 uSnowBright;
         uniform vec3 uSnowMid;
@@ -315,12 +351,17 @@ export function createAlpineSnowMaterial(
         vec2 alongCS = valFieldSample.gb;
         float alongMag = length(alongCS);
         float hasField = step(0.45, alongMag) * step(2.0, valFieldSample.a);
+        float groomContinuity = texture2D(uPisteContinuity, valDataUV).r;
 
         float fwLat = fwidth(latCoord);
         float fwFieldCS = fwidth(alongCS.x) + fwidth(alongCS.y);
         float seamFade = 1.0 - smoothstep(0.65, 2.1, fwFieldCS * 6.0 + max(0.0, fwLat - 0.65));
 
         float valMacro = vFbm(vValWorldPos.xz * 0.0075);
+        float valWind = vNoise(vec2(
+          dot(vValWorldPos.xz, vec2(0.86, 0.51)) * 0.035,
+          dot(vValWorldPos.xz, vec2(-0.51, 0.86)) * 0.11
+        ));
         float valGrooveAO = 0.0;
         float valCordCrest = 0.0;
         float valTrackGroove = valPisteSample.a * uTrackDepth * 0.72;
@@ -339,11 +380,11 @@ export function createAlpineSnowMaterial(
 
           float cWave = (cos(phase) + 0.24 * cos(2.0 * phase)) / 1.24;
           float cDeriv = (-sin(phase) - 0.48 * sin(2.0 * phase)) * 0.30;
-          float cAmp = valPisteMask * cAA * uCorduroyDepth * (1.0 - seamMask * 0.35);
+          float cAmp = valPisteMask * cAA * uCorduroyDepth * groomContinuity * (1.0 - seamMask * 0.35);
 
-          valGrooveAO = clamp(0.5 - 0.5 * cWave, 0.0, 1.0) * cAmp + seamMask * 0.14 * valPisteMask * seamFade;
+          valGrooveAO = clamp(0.5 - 0.5 * cWave, 0.0, 1.0) * cAmp + seamMask * 0.14 * valPisteMask * seamFade * groomContinuity;
           valCordCrest = smoothstep(0.35, 0.95, cWave) * cAmp;
-          valGradXZ += valLat2D * (cDeriv * cAmp);
+          valGradXZ += valLat2D * (cDeriv * cAmp * 0.58);
         }
 
         // Surcos paralelos de esqui en la direccion de cada pista (campo RGBA16F continuo)
@@ -458,13 +499,20 @@ export function createAlpineSnowMaterial(
        valGrooveAO *= (1.0 - liveFlatten);
        valCordCrest *= (1.0 - liveFlatten);
 
-       vec3 offPisteCol = mix(uSnowMid, uSnowBright, smoothstep(0.25, 0.78, valMacro));
-       vec3 groomedCol = mix(uPisteSnow, uSnowBright, 0.38 + valMacro * 0.20);
-       groomedCol = mix(groomedCol, uGrooveAO * 1.14, clamp(valGrooveAO * 0.24 * (0.45 + 0.55 * uLavenderStrength), 0.0, 0.45));
+       vec3 offPisteCol = mix(uSnowMid, uSnowBright, smoothstep(0.15, 0.75, valMacro));
+       offPisteCol *= 0.97 + valWind * 0.06;
+       vec3 groomedCol = mix(uPisteSnow, uSnowBright, 0.55 + valMacro * 0.20);
+       groomedCol = mix(groomedCol, uGrooveAO * 1.14, clamp(valGrooveAO * 0.19 * (0.45 + 0.55 * uLavenderStrength), 0.0, 0.25));
+       groomedCol += vec3(0.012, 0.014, 0.017) * clamp(valCordCrest, 0.0, 1.0);
        groomedCol = mix(groomedCol, uIceTint * 1.07, clamp(valTrackGroove * 0.42 * (0.55 + 0.45 * uLavenderStrength), 0.0, 0.62));
        groomedCol += vec3(0.028, 0.030, 0.036) * clamp(valTrackBerm, 0.0, 1.0);
 
        vec3 finalSnowCol = mix(offPisteCol, groomedCol, valPisteMask);
+       float detailFade = 1.0 - smoothstep(25.0, 100.0, length(cameraPosition - vValWorldPos));
+       if (detailFade > 0.001 && uSnowDetailColorReady > 0.5) {
+         vec3 detail = texture2D(uSnowDetailColor, vValWorldPos.xz / 2.0).rgb;
+         finalSnowCol *= 1.0 + (dot(detail, vec3(0.299, 0.587, 0.114)) - 0.5) * 0.16 * detailFade * (1.0 - valPisteMask * 0.35);
+       }
 
        if (uRockAmount > 0.005) {
          float slope = vValWorldNormal.y;
@@ -497,6 +545,10 @@ export function createAlpineSnowMaterial(
       `#include <normal_fragment_maps>
        {
          vec3 wPerturb = vec3(valGradXZ.x, 0.0, valGradXZ.y);
+         if (detailFade > 0.001 && uSnowDetailNormalReady > 0.5) {
+           vec2 snowNormal = texture2D(uSnowDetailNormal, vValWorldPos.xz / 2.0).xy * 2.0 - 1.0;
+           wPerturb.xz += snowNormal * 0.12 * detailFade;
+         }
          vec3 vPerturb = mat3(viewMatrix) * wPerturb;
          normal = normalize(normal - vPerturb);
        }`

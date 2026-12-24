@@ -65,7 +65,7 @@ El tiempo del HUD se calcula con las marcas de inicio y pausa guardadas, por lo 
 * [x] **Detección de Altitud y Pendiente (Heurística):**
   * **Ascenso (Remonte):** Si la tendencia de altitud es sostenidamente positiva en el tiempo, clasificar el segmento como `lift`.
   * **Descenso (Bajada):** Si la tendencia de altitud es descendente y la velocidad supera un umbral mínimo, clasificar como posible bajada.
-* [x] **Corte por Inactividad / Paradas:** Si el usuario se detiene (velocidad cercana a 0 en una cafetería o base) durante más de X minutos, cerrar la bajada actual e iniciar una nueva al reanudar el movimiento.
+* [x] **Paradas en una bajada:** Una parada prolongada no divide por sí sola la bajada; el cambio de trayectoria a un remonte sigue separando los segmentos.
 
 ---
 
@@ -74,6 +74,7 @@ El tiempo del HUD se calcula con las marcas de inicio y pausa guardadas, por lo 
 
 * [x] **Indexación Espacial (PostGIS / Motor GIS):** Cargar los polígonos/líneas de las pistas de la estación (`pistesGeoJSON`) en la base de datos geoespacial.
 * [x] **Map Matching:** Cruzar los puntos de cada bajada detectada con la capa de pistas para identificar qué ID de pista o estación coincide con la trayectoria del usuario.
+  Se muestrea la trayectoria por distancia, no por tiempo, y se exige que al menos el 60 % esté a 30 metros o menos de la pista, con una puntuación mínima de cercanía. Se deja la bajada sin pista asociada cuando la coincidencia es insuficiente o hay candidatos demasiado similares. Estos umbrales son heurísticos y no garantizan identificar pistas paralelas.
 * [x] **Cálculo de Métricas Finales:**
   * Distancia total recorrida.
   * Velocidad máxima y media.

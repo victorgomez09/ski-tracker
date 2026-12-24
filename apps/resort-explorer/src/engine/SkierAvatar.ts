@@ -1,5 +1,14 @@
 import * as THREE from 'three';
 import { ProceduralPBR } from './ProceduralPBR.js';
+import { loadModelGeometry } from './LowPolyModel.js';
+
+let helmetGeometry: Promise<THREE.BufferGeometry> | null = null;
+const helmetAssetMaterial = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, flatShading: true });
+
+function getHelmetGeometry(): Promise<THREE.BufferGeometry> {
+  helmetGeometry ??= loadModelGeometry(new URL('../assets/rider/ski-helmet.glb', import.meta.url).href);
+  return helmetGeometry;
+}
 
 export type RiderMode = 'ski' | 'snowboard';
 export type SnowboardStance = 'regular' | 'goofy';
@@ -18,7 +27,7 @@ export interface AvatarPoseInput {
 }
 
 /**
- * Avatar 3D procedural refinado de esquiador alpino y snowboarder (cero assets externos, materiales PBR):
+ * Avatar 3D articulado de esquiador alpino y snowboarder:
  * - Modo Esquí: esquís de carving con cantos metálicos, espátulas curvadas, fijaciones y bastones.
  * - Modo Snowboard: tabla twin-tip con cantos, fijaciones anguladas y postura lateral (Regular / Goofy).
  * - Animación articulada realista: flexión asimétrica de rodillas en giro, contra-rotación de torso/cadera,
@@ -135,7 +144,8 @@ export class SkierAvatar {
       this.skiBladeNodes.push(blade);
 
       // Bota alpina inclinada hacia delante
-      const bootLower = new THREE.Mesh(new THREE.BoxGeometry(0.115, 0.11, 0.30), bootMat);
+      const bootLower = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.18, 4, 8), bootMat);
+      bootLower.rotation.x = Math.PI / 2;
       bootLower.position.set(0, 0.08, -0.02);
       const bootCuff = new THREE.Mesh(new THREE.CylinderGeometry(0.062, 0.068, 0.18, 10), bootMat);
       bootCuff.position.set(0, 0.17, -0.05);
@@ -230,6 +240,10 @@ export class SkierAvatar {
     torsoMesh.position.y = 0.25;
     this.torsoGroup.add(torsoMesh);
 
+    const zipper = new THREE.Mesh(new THREE.BoxGeometry(0.012, 0.34, 0.012), jacketTrimMat);
+    zipper.position.set(0, 0.27, 0.145);
+    this.torsoGroup.add(zipper);
+
     // Hombros redondeados y cuello alto
     const shoulders = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.26, 6, 10), jacketMat);
     shoulders.rotation.z = Math.PI / 2;
@@ -241,7 +255,8 @@ export class SkierAvatar {
     this.torsoGroup.add(collar);
 
     // Mochila compacta de freeride en la espalda
-    const backpack = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.34, 0.12), packMat);
+    const backpack = new THREE.Mesh(new THREE.CapsuleGeometry(0.12, 0.10, 5, 10), packMat);
+    backpack.scale.z = 0.5;
     backpack.position.set(0, 0.28, -0.17);
     this.torsoGroup.add(backpack);
 
@@ -253,13 +268,29 @@ export class SkierAvatar {
     helmet.scale.set(0.95, 1.02, 1.08);
     this.headGroup.add(helmet);
 
-    const visor = new THREE.Mesh(new THREE.BoxGeometry(0.20, 0.08, 0.11), gogglesMat);
+    const visor = new THREE.Mesh(new THREE.CapsuleGeometry(0.04, 0.12, 4, 10), gogglesMat);
+    visor.rotation.z = Math.PI / 2;
+    visor.scale.z = 1.375;
     visor.position.set(0, -0.01, 0.11);
     this.headGroup.add(visor);
 
     const strap = new THREE.Mesh(new THREE.CylinderGeometry(0.146, 0.146, 0.04, 14), jacketTrimMat);
     strap.position.set(0, -0.01, -0.01);
     this.headGroup.add(strap);
+
+    getHelmetGeometry().then((geometry) => {
+      const liner = new THREE.Mesh(new THREE.SphereGeometry(0.125, 10, 8), jacketTrimMat);
+      liner.position.y = -0.035;
+      const asset = new THREE.Mesh(geometry, helmetAssetMaterial);
+      asset.position.y = -0.075;
+      liner.castShadow = helmet.castShadow;
+      asset.castShadow = helmet.castShadow;
+      helmet.visible = false;
+      strap.visible = false;
+      this.headGroup.add(liner, asset);
+    }).catch((error: unknown) => {
+      console.error('No se pudo cargar el casco; se mantiene el modelo procedural.', error);
+    });
 
     // 4. Brazos articulados con guantes y bastones
     const buildArm = (side: -1 | 1, armGroup: THREE.Group, poleGroup: THREE.Group) => {
@@ -579,7 +610,7 @@ export class SkierAvatar {
       this.snowboardGroup.rotation.z = -sRoll * 0.35;
 
       // Rodillas flexionadas absorbiendo el terreno y los giros (más peso delante al iniciar giro)
-      const frontBias = sSteer * 0.08;
+      const frontBias = sSteer * sign * 0.08;
       const kneeFlex = 0.18 + totalCrouch * 0.42;
       this.leftShin.rotation.x = 0.24 + kneeFlex + frontBias;
       this.rightShin.rotation.x = 0.24 + kneeFlex - frontBias;
@@ -593,10 +624,11 @@ export class SkierAvatar {
       this.hipsGroup.rotation.z = sRoll * 0.24;
 
       this.torsoGroup.rotation.y = sSteer * 0.28;
-      this.torsoGroup.rotation.x = 0.12 + totalCrouch * 0.30;
+      this.torsoGroup.rotation.x = 0.12 + totalCrouch * 0.30 + speedFactor * 0.035;
       this.torsoGroup.rotation.z = sRoll * 0.18;
 
       this.headGroup.rotation.y = -sign * 0.96 + sSteer * 0.20;
+      this.headGroup.rotation.x = -this.torsoGroup.rotation.x * 0.18;
       this.headGroup.rotation.z = sRoll * 0.32;
 
       // Brazos equilibrando sobre nose & tail con balanceo orgánico
@@ -632,11 +664,12 @@ export class SkierAvatar {
     this.hipsGroup.rotation.z = sRoll * 0.38;
     this.hipsGroup.rotation.y = -sSteer * 0.18;
 
-    this.torsoGroup.rotation.x = 0.18 + totalCrouch * 0.54;
+    this.torsoGroup.rotation.x = 0.18 + totalCrouch * 0.54 + speedFactor * 0.045;
     this.torsoGroup.rotation.z = sRoll * 0.28;
     this.torsoGroup.rotation.y = sSteer * 0.30;
 
     this.headGroup.rotation.y = sSteer * 0.24;
+    this.headGroup.rotation.x = -this.torsoGroup.rotation.x * 0.18;
     this.headGroup.rotation.z = sRoll * 0.32;
 
     // Brazos y bastones: clavado de bastón sutil en giros, impulso en llano y apertura aérea

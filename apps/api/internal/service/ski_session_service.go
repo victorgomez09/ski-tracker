@@ -303,6 +303,15 @@ func (s *SkiSessionService) segmentTrack(points []models.SessionPoint, activityT
 		// Check for prolonged stops
 		if p.Speed < minSpeedInactive {
 			if s.isProlongedStop(points, i, inactivityDuration, runMinSpeed) {
+				if currentType == "run" {
+					for i < len(points) && points[i].Speed < minSpeedInactive {
+						currentPoints = append(currentPoints, points[i])
+						i++
+					}
+					i--
+					continue
+				}
+
 				if len(currentPoints) > 0 {
 					segments = append(segments, TrackSegment{Type: currentType, Points: currentPoints})
 					currentPoints = []models.SessionPoint{}
@@ -400,7 +409,7 @@ func (s *SkiSessionService) processRunEnrichment(ctx context.Context, sessionID 
 		pName = *pisteName
 	}
 
-	s.logger.Info("run successfully matched and enriched",
+	s.logger.Info("run processed and enriched",
 		"session_id", sessionID,
 		"piste_id", metrics.MatchedPisteID,
 		"piste_name", pName,
@@ -825,23 +834,52 @@ func (s *SkiSessionService) findMatchedPiste(ctx context.Context, points []model
 		Name       string
 	}
 
-	// 2. PostGIS Query: Parse jsonb (geometry_geojson) to geometry with ST_GeomFromGeoJSON
-	// and calculate the minimum distance respect to the user's run line.
-	// We prioritize named pistes and order by distance.
+	// Sample by distance rather than by recorded point so a long stop cannot
+	// dominate the match. Reject weak or indistinguishable candidates.
 	query := `
 		WITH track AS (
-			SELECT ST_SetSRID(ST_GeomFromText(?, 4326), 4326) AS geom
+			SELECT ST_GeomFromText(?, 4326) AS geom
+		), track_length AS (
+			SELECT geom, ST_Length(geom::geography) AS length_m FROM track
+		), samples AS (
+			SELECT ST_LineInterpolatePoint(t.geom::geography, i.value::float8 / counts.steps) AS geog
+			FROM track_length t
+			CROSS JOIN LATERAL (
+				SELECT GREATEST(2, LEAST(200, CEIL(t.length_m / 15)::int)) AS steps
+			) counts
+			CROSS JOIN LATERAL generate_series(0, counts.steps) AS i(value)
+			WHERE t.length_m >= 30
+		), candidates AS (
+			SELECT p.id, p.name, p.difficulty,
+				ST_Force2D(ST_SetSRID(ST_GeomFromGeoJSON(p.geometry_geojson::text), 4326))::geography AS geog
+			FROM ski_pistes p
+			WHERE p.geometry_geojson->>'type' IN ('LineString', 'MultiLineString', 'Polygon', 'MultiPolygon')
+		), nearby AS (
+			SELECT c.*
+			FROM candidates c, track_length t
+			WHERE t.length_m >= 30 AND ST_DWithin(c.geog, t.geom::geography, 30)
+		), distances AS (
+			SELECT c.id, c.name, c.difficulty, ST_Distance(c.geog, s.geog) AS distance_m
+			FROM nearby c CROSS JOIN samples s
+		), scored AS (
+			SELECT id, name, difficulty,
+				AVG(GREATEST(0, 1 - distance_m / 30)) AS score,
+				COUNT(*) FILTER (WHERE distance_m <= 30)::float8 / COUNT(*) AS coverage
+			FROM distances
+			GROUP BY id, name, difficulty
+		), ranked AS (
+			SELECT *, ROW_NUMBER() OVER (ORDER BY score DESC, coverage DESC, id) AS rank
+			FROM scored
+			WHERE coverage >= 0.6 AND score >= 0.3
 		)
-		SELECT p.id, p.difficulty, p.name 
-		FROM ski_pistes p, track t
-		WHERE p.geometry_geojson IS NOT NULL
-		ORDER BY 
-			CASE WHEN p.name IS NOT NULL AND p.name != '' AND NOT (p.name ~* '^[a-f0-9]{16,64}$') THEN 0 ELSE 1 END,
-			ST_Distance(
-				ST_SetSRID(ST_GeomFromGeoJSON(p.geometry_geojson::text), 4326), 
-				t.geom
-			) ASC
-		LIMIT 1;
+		SELECT COALESCE(best.id, '') AS id,
+			COALESCE(best.difficulty, '') AS difficulty,
+			COALESCE(best.name, '') AS name
+		FROM (SELECT 1) anchor
+		LEFT JOIN ranked best ON best.rank = 1 AND NOT EXISTS (
+			SELECT 1 FROM ranked runner_up
+			WHERE runner_up.rank = 2 AND best.score - runner_up.score < 0.1
+		);
 	`
 
 	err = s.store.SkiSession().Raw(ctx, query, wktLine, &result)

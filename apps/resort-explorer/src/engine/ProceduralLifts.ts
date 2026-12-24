@@ -4,6 +4,7 @@ import { ProceduralTerrain } from './ProceduralTerrain.js';
 import { GeoProjection } from './GeoProjection.js';
 import { OSMSkiLift } from './ResortDataService.js';
 import { bakeColoredGeometry } from './AlpineSnowMaterial.js';
+import { loadModelGeometry } from './LowPolyModel.js';
 
 export interface CarrierWorldPose {
   cablePos: THREE.Vector3;
@@ -52,7 +53,7 @@ export interface LiftPylonCollider {
 const LIFT_COLORS = [0xe05d2c, 0x2563eb, 0x16a34a, 0x3b82f6, 0xd97706];
 
 /**
- * Generador procedural de remontes mecánicos (0 KB de assets, Geometría Combinada + InstancedMesh):
+ * Generador de remontes mecánicos (Geometría Combinada + InstancedMesh):
  * - Estaciones terminales al principio y al final de cada remonte (pórtico/hangar nevado, polea de 2.6 m,
  *   plataforma enterrada y caseta de operador lateral en 1 solo draw call).
  * - Todas las pilonas intermedias en 1 solo InstancedMesh.
@@ -62,8 +63,10 @@ const LIFT_COLORS = [0xe05d2c, 0x2563eb, 0x16a34a, 0x3b82f6, 0xd97706];
 export class ProceduralLifts {
   public group: THREE.Group = new THREE.Group();
   private animatedLifts: AnimatedLiftEntry[] = [];
+  private pylonInst: THREE.InstancedMesh | null = null;
   private chairInst: THREE.InstancedMesh | null = null;
   private platterInst: THREE.InstancedMesh | null = null;
+  private liftModels: { pylon: THREE.BufferGeometry; chair: THREE.BufferGeometry } | null = null;
   private rideableLifts: RideableLift[] = [];
   private pylonColliders: LiftPylonCollider[] = [];
   private nightWindowMat = new THREE.MeshStandardMaterial({
@@ -81,6 +84,32 @@ export class ProceduralLifts {
 
   constructor(terrain: ProceduralTerrain, projection: GeoProjection, lifts: OSMSkiLift[], includeBolaAntennas = true) {
     this.buildLiftsFromOSM(terrain, projection, lifts, includeBolaAntennas);
+    this.loadLiftModels();
+  }
+
+  private loadLiftModels() {
+    const towerUrl = new URL('../assets/lifts/chairlift-tower.glb', import.meta.url).href;
+    const chairUrl = new URL('../assets/lifts/chairlift-chair.glb', import.meta.url).href;
+    const white = new THREE.Color(0xffffff);
+    Promise.all([
+      loadModelGeometry(towerUrl),
+      loadModelGeometry(chairUrl, (material) => material.name === 'red' ? white : material.color),
+    ]).then(([pylon, chair]) => {
+      pylon.scale(2.6 / 1.6, 13.5 / 8, 1);
+      chair.translate(0, -2.7, 0);
+      this.liftModels = { pylon, chair };
+      if (this.pylonInst) this.replaceGeometry(this.pylonInst, pylon);
+      if (this.chairInst) this.replaceGeometry(this.chairInst, chair);
+    }).catch((error: unknown) => {
+      console.error('No se pudieron cargar los modelos de remonte; se mantienen los modelos procedurales.', error);
+    });
+  }
+
+  private replaceGeometry(mesh: THREE.InstancedMesh, geometry: THREE.BufferGeometry) {
+    mesh.geometry.dispose();
+    mesh.geometry = geometry.clone();
+    mesh.boundingBox = null;
+    mesh.boundingSphere = null;
   }
 
   /** Devuelve la lista de remontes montables por el jugador con sus curvas y callbacks de pose. */
@@ -154,6 +183,7 @@ export class ProceduralLifts {
       });
     }
     this.animatedLifts = [];
+    this.pylonInst = null;
     this.chairInst = null;
     this.platterInst = null;
     this.rideableLifts = [];
@@ -495,7 +525,7 @@ export class ProceduralLifts {
 
     // 2. InstancedMesh de TODAS las pilonas intermedias
     if (pylonMatrices.length > 0) {
-      const pylonGeo = this.createPylonGeometry();
+      const pylonGeo = this.liftModels?.pylon.clone() ?? this.createPylonGeometry();
       const pylonInst = new THREE.InstancedMesh(
         pylonGeo,
         new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75, metalness: 0.2 }),
@@ -504,12 +534,13 @@ export class ProceduralLifts {
       pylonInst.castShadow = true;
       pylonMatrices.forEach((mat, i) => pylonInst.setMatrixAt(i, mat));
       pylonInst.instanceMatrix.needsUpdate = true;
+      this.pylonInst = pylonInst;
       this.group.add(pylonInst);
     }
 
     // 3. InstancedMesh de TODAS las sillas (telesillas)
     if (totalChairs > 0) {
-      const chairGeo = this.createChairGeometry();
+      const chairGeo = this.liftModels?.chair.clone() ?? this.createChairGeometry();
       const chairInst = new THREE.InstancedMesh(
         chairGeo,
         new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.76, metalness: 0.12 }),
@@ -743,6 +774,16 @@ export class ProceduralLifts {
     pylonParts.push(bakeColoredGeometry(pCross, 0x505d72, 0xe4ebf8, 13.2, 13.6));
     pCross.dispose();
 
+    for (const x of [-2.6, 2.6]) {
+      for (const z of [-0.32, 0.32]) {
+        const wheel = new THREE.CylinderGeometry(0.22, 0.22, 0.12, 8);
+        wheel.rotateZ(Math.PI / 2);
+        wheel.translate(x, 13.55, z);
+        pylonParts.push(bakeColoredGeometry(wheel, 0x263244));
+        wheel.dispose();
+      }
+    }
+
     const merged = mergeGeometries(pylonParts, false);
     pylonParts.forEach((g) => g.dispose());
     return merged;
@@ -764,6 +805,17 @@ export class ProceduralLifts {
     cBack.translate(0, -1.75, -0.32);
     chairParts.push(bakeColoredGeometry(cBack, 0x374151));
     cBack.dispose();
+
+    const safetyBar = new THREE.BoxGeometry(1.9, 0.075, 0.075);
+    safetyBar.translate(0, -1.58, 0.34);
+    chairParts.push(bakeColoredGeometry(safetyBar, 0x94a3b8));
+    safetyBar.dispose();
+    for (const x of [-0.91, 0.91]) {
+      const armrest = new THREE.BoxGeometry(0.075, 0.075, 0.68);
+      armrest.translate(x, -1.58, 0);
+      chairParts.push(bakeColoredGeometry(armrest, 0x94a3b8));
+      armrest.dispose();
+    }
 
     const merged = mergeGeometries(chairParts, false);
     chairParts.forEach((g) => g.dispose());

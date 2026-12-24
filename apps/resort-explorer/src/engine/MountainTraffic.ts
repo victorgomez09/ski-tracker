@@ -17,8 +17,11 @@ export interface DynamicTrafficCollider {
 interface AISkierAgent {
   avatar: SkierAvatar;
   curve: THREE.CatmullRomCurve3;
+  curveLength: number;
   progress: number;
   speed: number;
+  preferredSpeed: number;
+  laneOffset: number;
   carvePhase: number;
   carveFreq: number;
   carveWidth: number;
@@ -49,7 +52,7 @@ interface SnowcatAgent {
  * Tráfico vivo en la montaña:
  * - Hasta 48 riders IA articulados (esquiadores y snowboarders) descendiendo por pistas reales
  *   con movimiento suavizado, giros de carving, flexión de rodillas, contra-rotación y estelas de nieve.
- * - Hasta 24 riders IA subiendo en los telesillas y telesquís (incluyendo asientos contiguos al jugador).
+ * - Hasta 42 riders IA subiendo en los telesillas y telesquís (incluyendo asientos contiguos al jugador).
  * - 2-3 Máquinas pisanieves patrullando las pistas principales con faros, rotativo ámbar y estela de fresado.
  */
 export class MountainTraffic {
@@ -66,6 +69,9 @@ export class MountainTraffic {
   private readonly tmpTargetPos = new THREE.Vector3();
   private readonly tmpTargetQuat = new THREE.Quaternion();
   private readonly tmpTargetEuler = new THREE.Euler(0, 0, 0, 'YXZ');
+  private readonly tmpTangent = new THREE.Vector3();
+  private readonly tmpForward = new THREE.Vector3();
+  private readonly tmpRight = new THREE.Vector3();
 
   constructor(
     terrain: ProceduralTerrain,
@@ -106,14 +112,14 @@ export class MountainTraffic {
 
     pistes.forEach((piste) => {
       const coords = piste.geometry_geojson?.coordinates;
-      if (!coords || coords.length < 3) return;
+      if (!coords || coords.length < 2) return;
       const pts: THREE.Vector3[] = coords.map((pt) => {
         const [x, z] = projection.project(pt[0], pt[1]);
         const y = terrain.getMeshElevationAt(x, z) + 0.04;
         return new THREE.Vector3(x, y, z);
       });
 
-      const isClosedPolygon = pts[0].distanceTo(pts[pts.length - 1]) < 6.0;
+      const isClosedPolygon = pts.length >= 4 && pts[0].distanceTo(pts[pts.length - 1]) < 6.0;
       if (isClosedPolygon) {
         let highest = pts[0];
         let lowest = pts[0];
@@ -135,15 +141,21 @@ export class MountainTraffic {
       validCurves.push(new THREE.CatmullRomCurve3(pts));
     });
 
-    const curvesToUse = validCurves.length > 0 ? validCurves : fallbackPolygonCurves;
+    const usableCurves = validCurves.filter((curve) => {
+      const length = curve.getLength();
+      return Number.isFinite(length) && length >= 10;
+    });
+    const curvesToUse = usableCurves.length > 0 ? usableCurves : fallbackPolygonCurves;
     const jacketColors = [0x0284c7, 0xf59e0b, 0x10b981, 0x8b5cf6, 0xec4899, 0xef4444, 0x06b6d4, 0xe11d48];
 
     if (curvesToUse.length > 0) {
-      // 1. Riders IA articulados en pistas (hasta 36 riders, sombras en los 12 principales para mantener 60 FPS)
-      const skierCount = Math.min(36, Math.max(14, curvesToUse.length * 2));
+      // 1. Riders IA articulados en pistas (sombras en los 12 principales)
+      const skierCount = Math.min(48, Math.max(20, curvesToUse.length * 3));
 
       for (let i = 0; i < skierCount; i++) {
-        const curve = curvesToUse[(i * 3) % curvesToUse.length];
+        const curveIndex = i % curvesToUse.length;
+        const curve = curvesToUse[curveIndex];
+        const ridersOnCurve = Math.ceil((skierCount - curveIndex) / curvesToUse.length);
         const color = jacketColors[i % jacketColors.length];
         const avatar = new SkierAvatar(color);
         if (i % 3 === 1) {
@@ -154,16 +166,21 @@ export class MountainTraffic {
             if ((obj as THREE.Mesh).isMesh) obj.castShadow = true;
           });
         }
+        avatar.group.visible = false;
         this.group.add(avatar.group);
 
+        const preferredSpeed = 7.5 + Math.random() * 7.0;
         this.aiSkiers.push({
           avatar,
           curve,
-          progress: Math.random(),
-          speed: 0.013 + Math.random() * 0.018,
+          curveLength: Math.max(curve.getLength(), 1),
+          progress: (Math.floor(i / curvesToUse.length) + 0.15 + Math.random() * 0.7) / ridersOnCurve,
+          speed: preferredSpeed,
+          preferredSpeed,
+          laneOffset: (Math.random() - 0.5) * 3,
           carvePhase: Math.random() * Math.PI * 2,
-          carveFreq: 1.6 + Math.random() * 1.0,
-          carveWidth: 2.6 + Math.random() * 2.8,
+          carveFreq: 0.75 + Math.random() * 0.55,
+          carveWidth: 1.8 + Math.random() * 2.0,
           hasInit: false,
           smoothedPos: new THREE.Vector3(),
           smoothedQuat: new THREE.Quaternion(),
@@ -204,7 +221,7 @@ export class MountainTraffic {
           const color = jacketColors[(liftRiderSeq + 2) % jacketColors.length];
           const avatar = new SkierAvatar(color);
           if (liftRiderSeq % 4 === 1) {
-            avatar.setRiderMode('snowboard', liftRiderSeq % 2 === 0 ? 'regular' : 'goofy');
+            avatar.setRiderMode('snowboard', Math.floor(liftRiderSeq / 4) % 2 === 0 ? 'regular' : 'goofy');
           }
           this.group.add(avatar.group);
 
@@ -265,7 +282,9 @@ export class MountainTraffic {
     out.length = 0;
     if (!this.group.visible) return out;
     for (let i = 0; i < this.aiSkiers.length; i++) {
-      const p = this.aiSkiers[i].avatar.group.position;
+      const agent = this.aiSkiers[i];
+      if (!agent.hasInit || !agent.avatar.group.visible || agent.avatar.group.scale.x < 0.5) continue;
+      const p = agent.avatar.group.position;
       out.push({ x: p.x, z: p.z, radius: 0.85, kind: 'skier_ai' });
     }
     for (let i = 0; i < this.snowcats.length; i++) {
@@ -285,27 +304,38 @@ export class MountainTraffic {
 
     // 1. Animar riders IA con slalom suavizado y estela de nieve
     this.aiSkiers.forEach((agent, idx) => {
+      const phase = this.elapsed * agent.carveFreq + agent.carvePhase;
+      const carveOffset = agent.laneOffset + Math.sin(phase) * agent.carveWidth;
+      let targetSpeed = agent.preferredSpeed * (0.90 + 0.10 * Math.cos(phase));
+      // Reduce la velocidad si otro rider ocupa el mismo trazado por delante.
+      for (const other of this.aiSkiers) {
+        if (other === agent || other.curve !== agent.curve) continue;
+        const ahead = (other.progress - agent.progress) * agent.curveLength;
+        if (ahead <= 0 || ahead >= 12) continue;
+        const otherPhase = this.elapsed * other.carveFreq + other.carvePhase;
+        const otherOffset = other.laneOffset + Math.sin(otherPhase) * other.carveWidth;
+        if (Math.abs(otherOffset - carveOffset) > 2.2) continue;
+        const spacing = THREE.MathUtils.smoothstep(ahead, 2, 12);
+        targetSpeed = Math.min(targetSpeed, other.speed * spacing);
+      }
+      agent.speed = THREE.MathUtils.lerp(agent.speed, targetSpeed, 1 - Math.exp(-2.5 * clampedDt));
+
       const prevProgress = agent.progress;
-      agent.progress = (agent.progress + agent.speed * clampedDt) % 1.0;
+      agent.progress = (agent.progress + agent.speed * clampedDt / agent.curveLength) % 1.0;
       if (agent.progress < prevProgress) {
         agent.hasInit = false;
       }
 
-      const pt = agent.curve.getPointAt(agent.progress);
-      const tangent = agent.curve.getTangentAt(agent.progress);
-      const flatForward = new THREE.Vector3(tangent.x, 0, tangent.z).normalize();
-      const right = new THREE.Vector3(-flatForward.z, 0, flatForward.x).normalize();
-
-      const phase = this.elapsed * agent.carveFreq + agent.carvePhase;
-      const carveOffset = Math.sin(phase) * agent.carveWidth;
-      const carveSlope = Math.cos(phase);
-
-      this.tmpTargetPos.copy(pt).addScaledVector(right, carveOffset);
+      agent.curve.getTangentAt(agent.progress, this.tmpTangent);
+      this.tmpForward.set(this.tmpTangent.x, 0, this.tmpTangent.z).normalize();
+      this.tmpRight.set(this.tmpForward.z, 0, -this.tmpForward.x);
+      agent.curve.getPointAt(agent.progress, this.tmpTargetPos).addScaledVector(this.tmpRight, carveOffset);
       this.tmpTargetPos.y = this.terrain.getMeshElevationAt(this.tmpTargetPos.x, this.tmpTargetPos.z) + 0.02;
 
-      const steer = carveSlope * 0.85;
-      const yaw = Math.atan2(flatForward.x, flatForward.z) + carveSlope * 0.36;
-      const slopePitch = -Math.asin(Math.max(-0.6, Math.min(0.6, tangent.y)));
+      const lateralSpeed = Math.cos(phase) * agent.carveWidth * agent.carveFreq;
+      const steer = -Math.sin(phase) * 0.75;
+      const yaw = Math.atan2(this.tmpForward.x, this.tmpForward.z) + Math.atan2(lateralSpeed, Math.max(agent.speed, 1));
+      const slopePitch = -Math.asin(Math.max(-0.6, Math.min(0.6, this.tmpTangent.y)));
       this.tmpTargetEuler.set(slopePitch, yaw, 0, 'YXZ');
       this.tmpTargetQuat.setFromEuler(this.tmpTargetEuler);
 
@@ -320,22 +350,27 @@ export class MountainTraffic {
 
       agent.avatar.group.position.copy(agent.smoothedPos);
       agent.avatar.group.quaternion.copy(agent.smoothedQuat);
+      // El recorrido se reinicia arriba: reducir la escala evita un salto visible.
+      const endpointDistance = Math.min(agent.progress, 1 - agent.progress) * agent.curveLength;
+      const scale = THREE.MathUtils.smoothstep(endpointDistance, 0, 6);
+      agent.avatar.group.scale.setScalar(scale);
+      agent.avatar.group.visible = scale > 0.01;
 
-      const roll = -carveSlope * 0.42;
+      const roll = steer * 0.52;
       agent.avatar.updatePose({
         roll,
-        crouch: 0.22 + Math.abs(carveSlope) * 0.25,
-        skidAngle: carveSlope * 0.12,
+        crouch: 0.18 + Math.abs(steer) * 0.22,
+        skidAngle: steer * 0.10,
         steerInput: steer,
-        speedMs: 14,
+        speedMs: agent.speed,
         isGrounded: true,
         landingImpact: 0,
         isPushing: false,
         timeSec: this.elapsed + idx * 0.37,
       });
 
-      if (Math.abs(carveSlope) > 0.72 && Math.random() < 0.32) {
-        const sprayDir = right.clone().multiplyScalar(carveSlope > 0 ? -1 : 1);
+      if (Math.abs(steer) > 0.55 && Math.random() < 1 - Math.exp(-6 * clampedDt)) {
+        const sprayDir = this.tmpRight.clone().multiplyScalar(steer > 0 ? -1 : 1);
         this.particles.emit(agent.smoothedPos, sprayDir, 0.55, 1);
       }
     });

@@ -19,6 +19,7 @@ interface ProcessedPisteForProps {
   colorHex: number;
   width: number;
   samples: PisteBakeSample[];
+  reverseDownhill: boolean;
 }
 
 export interface FenceColliderSegment {
@@ -33,6 +34,8 @@ interface PolePlacement {
   y: number;
   z: number;
   hex: number;
+  rightSide: boolean;
+  yaw: number;
 }
 
 /**
@@ -214,6 +217,11 @@ export class ProceduralPistes {
     }
 
     if (vectors.length < 2) return null;
+    const first = vectors[0];
+    const last = vectors[vectors.length - 1];
+    const reverseDownhill = Math.abs(first.y - last.y) < 0.1
+      ? first.z > last.z || (first.z === last.z && first.x > last.x)
+      : first.y < last.y;
 
     const curve = new THREE.CatmullRomCurve3(vectors);
     const curveLen = Math.max(10, curve.getLength());
@@ -258,6 +266,7 @@ export class ProceduralPistes {
       colorHex: pisteColor,
       width: baseWidth,
       samples,
+      reverseDownhill,
     };
   }
 
@@ -352,42 +361,42 @@ export class ProceduralPistes {
     netStrips: THREE.Vector3[][]
   ) {
     const hwA = piste.width * 0.5;
-    const hw = hwA + 1.2;
+    const markerWidth = terrain.getPisteMarkerOffset(hwA);
+    const netWidth = hwA + 1.2;
     const step = Math.max(4, Math.min(7, Math.floor(piste.samples.length / 18)));
     const nLen = piste.samples.length;
     const adjStart = Math.floor(nLen * 0.14);
-    const adjEnd = Math.floor(nLen * 0.86);
 
-    const tryPushPole = (px: number, pz: number, minSep: number) => {
+    const tryPushPole = (px: number, pz: number, s: PisteBakeSample, side: 1 | -1) => {
+      const minSep = 12;
       const minSepSq = minSep * minSep;
       for (let k = poles.length - 1; k >= 0; k--) {
         const dx = poles[k].x - px;
         const dz = poles[k].z - pz;
         if (dx * dx + dz * dz < minSepSq) return;
       }
-      poles.push({ x: px, y: terrain.getElevationAt(px, pz), z: pz, hex: piste.colorHex });
+      poles.push({
+        x: px,
+        y: terrain.getMeshElevationAt(px, pz),
+        z: pz,
+        hex: piste.colorHex,
+        rightSide: side === (piste.reverseDownhill ? 1 : -1),
+        yaw: Math.atan2(s.tx, s.tz) + (piste.reverseDownhill ? Math.PI : 0),
+      });
     };
 
-    // Balizas finas de color en limites exteriores + divisoria discreta solo si colindan dificultades distintas
+    // Balizas solo en los límites exteriores, sin bloquear cruces ni pistas vecinas.
     for (let i = 2; i < nLen - 2; i += step) {
       const s = piste.samples[i];
-      const inMid = i >= adjStart && i <= adjEnd;
 
       for (const side of [1, -1] as const) {
         const lx = -s.tz * side;
         const lz = s.tx * side;
-        const xOuter = s.x + lx * hw;
-        const zOuter = s.z + lz * hw;
+        const xOuter = s.x + lx * markerWidth;
+        const zOuter = s.z + lz * markerWidth;
 
         if (terrain.samplePisteMaskAt(xOuter, zOuter) < 0.45) {
-          tryPushPole(xOuter, zOuter, 12.0);
-        } else if (inMid) {
-          const neighbor = this.findParallelNeighbor(s, side, hwA, pIdx, allPistes);
-          if (neighbor && neighbor.diffDifficulty) {
-            const xSep = s.x + lx * neighbor.offsetDist;
-            const zSep = s.z + lz * neighbor.offsetDist;
-            tryPushPole(xSep, zSep, 18.0);
-          }
+          tryPushPole(xOuter, zOuter, s, side);
         }
       }
     }
@@ -413,8 +422,8 @@ export class ProceduralPistes {
         const s = piste.samples[i];
         const lx = -s.tz * defaultSide;
         const lz = s.tx * defaultSide;
-        const nx = s.x + lx * (hw + 1.4);
-        const nz = s.z + lz * (hw + 1.4);
+        const nx = s.x + lx * (netWidth + 1.4);
+        const nz = s.z + lz * (netWidth + 1.4);
 
         const neighborHere = this.findParallelNeighbor(s, defaultSide, hwA, pIdx, allPistes);
         if (!neighborHere && terrain.samplePisteMaskAt(nx, nz) < 0.42) {
@@ -431,15 +440,32 @@ export class ProceduralPistes {
     }
   }
 
-  /** Construye los postes de balizas mediante un único InstancedMesh para optimizar draw calls. */
+  /** Construye balizas instanciadas con puntera naranja y disco en el lado derecho bajando. */
   private buildInstancedPoles(poles: PolePlacement[]) {
     if (poles.length === 0) return;
 
-    const poleGeo = new THREE.CylinderGeometry(0.045, 0.055, 1.85, 6);
-    poleGeo.translate(0, 0.88, 0);
+    const poleGeo = new THREE.CylinderGeometry(0.06, 0.07, 2.15, 8);
+    poleGeo.translate(0, 1.0, 0);
     const poleMat = new THREE.MeshStandardMaterial({ roughness: 0.6, metalness: 0.05 });
     const poleInst = new THREE.InstancedMesh(poleGeo, poleMat, poles.length);
     poleInst.castShadow = true;
+
+    const rightPoles = poles.filter((pole) => pole.rightSide);
+    const capGeo = new THREE.CylinderGeometry(0.068, 0.068, 0.75, 8);
+    capGeo.translate(0, 1.65, 0);
+    const capInst = new THREE.InstancedMesh(
+      capGeo,
+      new THREE.MeshStandardMaterial({ color: 0xf97316, roughness: 0.5 }),
+      rightPoles.length
+    );
+    const discGeo = new THREE.CylinderGeometry(0.30, 0.30, 0.06, 16);
+    discGeo.rotateX(Math.PI / 2);
+    discGeo.translate(0, 2.30, 0);
+    const discInst = new THREE.InstancedMesh(
+      discGeo,
+      new THREE.MeshStandardMaterial({ roughness: 0.55 }),
+      rightPoles.length
+    );
 
     const dummy = new THREE.Object3D();
     const tmpColor = new THREE.Color();
@@ -457,6 +483,26 @@ export class ProceduralPistes {
     poleInst.instanceMatrix.needsUpdate = true;
     if (poleInst.instanceColor) poleInst.instanceColor.needsUpdate = true;
     this.group.add(poleInst);
+
+    rightPoles.forEach((p, i) => {
+      dummy.position.set(p.x, p.y - 0.15, p.z);
+      dummy.rotation.set(0, p.yaw, 0);
+      dummy.updateMatrix();
+      capInst.setMatrixAt(i, dummy.matrix);
+      discInst.setMatrixAt(i, dummy.matrix);
+      discInst.setColorAt(i, tmpColor.setHex(p.hex));
+    });
+    if (rightPoles.length > 0) {
+      capInst.instanceMatrix.needsUpdate = true;
+      discInst.instanceMatrix.needsUpdate = true;
+      if (discInst.instanceColor) discInst.instanceColor.needsUpdate = true;
+      this.group.add(capInst, discInst);
+    } else {
+      capGeo.dispose();
+      discGeo.dispose();
+      capInst.material.dispose();
+      discInst.material.dispose();
+    }
   }
 
   /** Fusiona todas las redes de seguridad naranjas en una sola malla BufferGeometry. */

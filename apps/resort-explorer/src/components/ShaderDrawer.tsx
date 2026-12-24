@@ -86,7 +86,7 @@ export const ShaderDrawer: React.FC<ShaderDrawerProps> = ({
           label="Sombras Lavanda"
           valueLabel={preset.lavenderStrength.toFixed(2)}
           min={0}
-          max={0.45}
+          max={1.5}
           step={0.01}
           value={preset.lavenderStrength}
           onChange={(lavenderStrength) => onChange({ lavenderStrength })}

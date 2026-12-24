@@ -11,8 +11,8 @@ export interface StaticObstacleCollider {
 }
 
 /**
- * Vegetación alpina procedural estilo Sierra de Guadarrama (0 KB de assets):
- * - Pinos silvestres de 3 niveles con nieve acumulada y variación HSL por instancia.
+ * Vegetación alpina procedural estilo Sierra de Guadarrama:
+ * - Pinos nevados de varios niveles y variación HSL por instancia.
  * - Piornos subalpinos nevados en la banda superior a la cota del bosque.
  * - Rocas graníticas nevadas dispersas en cotas altas.
  * - Evita automáticamente pistas pisadas y pendientes extremas mediante la máscara y normales del terreno.
@@ -107,27 +107,68 @@ export class ProceduralVegetation {
     ];
   }
 
-  /** Construye la geometría fusionada de un pino nevado con tronco y tres copas cónicas. */
+  /** Construye un pino facetado con ramas y capas de nieve irregulares. */
   private createSnowyPineGeometry(): THREE.BufferGeometry {
     const parts: THREE.BufferGeometry[] = [];
 
-    const trunk = new THREE.CylinderGeometry(0.18, 0.32, 1.8, 5);
+    const trunk = new THREE.CylinderGeometry(0.17, 0.29, 1.8, 7);
     trunk.translate(0, 0.85, 0);
-    parts.push(bakeColoredGeometry(trunk, 0x453830, 0x5c4b40, 0, 1.7));
+    parts.push(bakeColoredGeometry(trunk, 0x453830, 0x675143, 0, 1.7));
 
-    const c1 = new THREE.ConeGeometry(1.9, 2.8, 6);
-    c1.translate(0, 2.6, 0);
-    parts.push(bakeColoredGeometry(c1, 0x33443c, 0xd8e2f0, 1.2, 3.9));
+    const sides = 10;
+    const tiers = [
+      { y: 1.05, radius: 1.78, height: 2.05 },
+      { y: 1.90, radius: 1.50, height: 1.95 },
+      { y: 2.72, radius: 1.20, height: 1.78 },
+      { y: 3.48, radius: 0.91, height: 1.58 },
+      { y: 4.18, radius: 0.62, height: 1.70 },
+    ];
+    const branchColor = new THREE.Color(0x354f46);
+    const snowColor = new THREE.Color(0xe4edf4);
 
-    const c2 = new THREE.ConeGeometry(1.4, 2.4, 6);
-    c2.rotateY(0.5);
-    c2.translate(0, 4.1, 0);
-    parts.push(bakeColoredGeometry(c2, 0x3f5249, 0xeef2fb, 3.0, 5.2));
+    tiers.forEach(({ y, radius, height }, tier) => {
+      const positions: number[] = [];
+      const colors: number[] = [];
+      const indices: number[] = [];
+      const rings = [
+        { y: 0, radius: 0.55, snow: false },
+        { y: 0.09, radius: 1, snow: false },
+        { y: 0.34, radius: 0.72, snow: false },
+        { y: 0.34, radius: 0.75, snow: true },
+        { y: 0.45, radius: 0.69, snow: true },
+        { y: 1, radius: 0.015, snow: true },
+      ];
 
-    const c3 = new THREE.ConeGeometry(0.85, 1.8, 6);
-    c3.rotateY(1.1);
-    c3.translate(0, 5.3, 0);
-    parts.push(bakeColoredGeometry(c3, 0x76879c, 0xf8fafe, 4.4, 6.2));
+      rings.forEach((ring, ringIndex) => {
+        for (let i = 0; i < sides; i++) {
+          const angle = i * Math.PI * 2 / sides + tier * 0.43;
+          const wave = Math.sin(i * 2.1 + tier * 1.7);
+          const edge = ringIndex === 2 || ringIndex === 3 ? wave * 0.045 : 0;
+          const r = radius * ring.radius * (1 + wave * 0.055);
+          positions.push(Math.cos(angle) * r, y + height * (ring.y + edge), Math.sin(angle) * r);
+          const color = (ring.snow ? snowColor : branchColor).clone().multiplyScalar(0.94 + 0.06 * Math.cos(angle + tier));
+          colors.push(color.r, color.g, color.b);
+        }
+      });
+
+      for (let ring = 0; ring < rings.length - 1; ring++) {
+        for (let i = 0; i < sides; i++) {
+          const a = ring * sides + i;
+          const b = ring * sides + (i + 1) % sides;
+          const c = a + sides;
+          const d = b + sides;
+          indices.push(a, c, b, b, c, d);
+        }
+      }
+
+      const geometry = new THREE.BufferGeometry();
+      geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+      geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+      geometry.setIndex(indices);
+      geometry.computeVertexNormals();
+      parts.push(geometry.toNonIndexed());
+      geometry.dispose();
+    });
 
     const merged = mergeGeometries(parts, false);
     parts.forEach((g) => g.dispose());

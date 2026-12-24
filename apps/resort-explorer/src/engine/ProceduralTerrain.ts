@@ -69,6 +69,7 @@ export class ProceduralTerrain {
   private pisteMaskFloat: Float32Array = new Float32Array(2048 * 2048);
   private pisteDataTex: THREE.DataTexture;
   private pisteFieldTex: THREE.DataTexture;
+  private pisteContinuityTex: THREE.DataTexture;
   private pisteColorTex: THREE.DataTexture;
 
   private liveTrackPts: LiveTrackPoint[] = [];
@@ -83,6 +84,8 @@ export class ProceduralTerrain {
 
     this.pisteDataTex = this.createEmptyDataTexture(this.pisteTexSize, [0, 128, 0, 0]);
     this.pisteFieldTex = this.createEmptyHalfFieldTexture(this.fieldTexSize);
+    this.pisteContinuityTex = new THREE.DataTexture(new Uint8Array([0]), 1, 1, THREE.RedFormat);
+    this.pisteContinuityTex.needsUpdate = true;
     this.pisteColorTex = this.createEmptyDataTexture(this.pisteTexSize, [255, 255, 255, 0]);
 
     for (let i = 0; i < MAX_LIVE_TRACK_PTS; i++) {
@@ -94,18 +97,19 @@ export class ProceduralTerrain {
       uSunColor: { value: new THREE.Color(0xfff4e4) },
       uPisteData: { value: this.pisteDataTex },
       uPisteField: { value: this.pisteFieldTex },
+      uPisteContinuity: { value: this.pisteContinuityTex },
       uPisteColor: { value: this.pisteColorTex },
       uTerrainSize: { value: new THREE.Vector2(width, depth) },
-      uSnowBright: { value: new THREE.Color(0xfcfdff) },
-      uSnowMid: { value: new THREE.Color(0xeef2fa) },
-      uPisteSnow: { value: new THREE.Color(0xebf0f9) },
-      uShadowLavender: { value: new THREE.Color(0x8e9ec8) },
-      uGrooveAO: { value: new THREE.Color(0x98a9d4) },
-      uIceTint: { value: new THREE.Color(0x9bb6df) },
+      uSnowBright: { value: new THREE.Color(0xffffff) },
+      uSnowMid: { value: new THREE.Color(0xf0f2f9) },
+      uPisteSnow: { value: new THREE.Color(0xf3f5fa) },
+      uShadowLavender: { value: new THREE.Color(0xa6b2cf) },
+      uGrooveAO: { value: new THREE.Color(0xb4bfd7) },
+      uIceTint: { value: new THREE.Color(0xaebed8) },
       uGraniteColor: { value: new THREE.Color(0x525a66) },
-      uCorduroyDepth: { value: 1.25 },
-      uTrackDepth: { value: 1.30 },
-      uLavenderStrength: { value: 0.90 },
+      uCorduroyDepth: { value: 0.65 },
+      uTrackDepth: { value: 1.10 },
+      uLavenderStrength: { value: 0.40 },
       uRockAmount: { value: 0.0 },
       uGlitterIntensity: { value: 1.0 },
       uWetness: { value: 0 },
@@ -511,9 +515,13 @@ export class ProceduralTerrain {
     const fCos = new Float32Array(fTotal);
     const fSin = new Float32Array(fTotal);
     const fHalfW = new Float32Array(fTotal);
+    const fOwner = new Int32Array(fTotal);
+    fOwner.fill(-1);
+    const fTanX = new Uint8Array(fTotal);
+    const fTanZ = new Uint8Array(fTotal);
     const fCell = Math.max(this.width / fSize, this.depth / fSize);
 
-    pistes.forEach((piste) => {
+    pistes.forEach((piste, pisteIndex) => {
       if (!piste.samples || piste.samples.length < 2) return;
       const halfW = piste.width * 0.5;
       const feather = Math.max(6.0, cellSize * 1.4);
@@ -569,11 +577,49 @@ export class ProceduralTerrain {
               fCos[idx] = Math.cos(angle);
               fSin[idx] = Math.sin(angle);
               fHalfW[idx] = halfW;
+              fOwner[idx] = pisteIndex;
+              fTanX[idx] = Math.round((tx * 0.5 + 0.5) * 255);
+              fTanZ[idx] = Math.round((tz * 0.5 + 0.5) * 255);
             }
           }
         }
       }
     });
+
+    // Ocultar el fresado donde se mezclan pistas incompatibles evita interpolar direcciones en los cruces.
+    const fieldSeams = new Uint8Array(fTotal);
+    const checkSeam = (a: number, b: number, cellDistance: number) => {
+      if (fOwner[a] < 0 || fOwner[b] < 0) return;
+      const discontinuity = Math.abs(fLat[a] - fLat[b]) > cellDistance * 1.8 + 0.5;
+      const ax = fTanX[a] / 127.5 - 1;
+      const az = fTanZ[a] / 127.5 - 1;
+      const bx = fTanX[b] / 127.5 - 1;
+      const bz = fTanZ[b] / 127.5 - 1;
+      const incompatible = fOwner[a] !== fOwner[b] && Math.abs(ax * bx + az * bz) < 0.96;
+      if (discontinuity || incompatible) {
+        fieldSeams[a] = 1;
+        fieldSeams[b] = 1;
+      }
+    };
+    for (let z = 0; z < fSize; z++) {
+      for (let x = 0; x < fSize; x++) {
+        const idx = z * fSize + x;
+        if (fOwner[idx] < 0) continue;
+        if (x + 1 < fSize) checkSeam(idx, idx + 1, this.width / fSize);
+        if (z + 1 < fSize) checkSeam(idx, idx + fSize, this.depth / fSize);
+      }
+    }
+
+    const continuity = new Uint8Array(fTotal);
+    for (let z = 0; z < fSize; z++) {
+      for (let x = 0; x < fSize; x++) {
+        const idx = z * fSize + x;
+        const nearSeam = fieldSeams[idx] ||
+          (x > 0 && fieldSeams[idx - 1]) || (x + 1 < fSize && fieldSeams[idx + 1]) ||
+          (z > 0 && fieldSeams[idx - fSize]) || (z + 1 < fSize && fieldSeams[idx + fSize]);
+        if (fOwner[idx] >= 0 && !nearSeam) continuity[idx] = 255;
+      }
+    }
 
     const halfData = new Uint16Array(fTotal * 4);
     for (let i = 0; i < fTotal; i++) {
@@ -592,8 +638,15 @@ export class ProceduralTerrain {
     this.pisteFieldTex.generateMipmaps = false;
     this.pisteFieldTex.needsUpdate = true;
 
+    this.pisteContinuityTex.dispose();
+    this.pisteContinuityTex = new THREE.DataTexture(continuity, fSize, fSize, THREE.RedFormat);
+    this.pisteContinuityTex.magFilter = THREE.LinearFilter;
+    this.pisteContinuityTex.minFilter = THREE.LinearFilter;
+    this.pisteContinuityTex.needsUpdate = true;
+
     this.snowUniforms.uPisteData.value = this.pisteDataTex;
     this.snowUniforms.uPisteField.value = this.pisteFieldTex;
+    this.snowUniforms.uPisteContinuity.value = this.pisteContinuityTex;
     this.snowUniforms.uPisteColor.value = this.pisteColorTex;
   }
 
@@ -603,6 +656,13 @@ export class ProceduralTerrain {
     const iz = Math.floor(((z + this.depth * 0.5) / this.depth) * this.pisteTexSize);
     if (ix < 0 || ix >= this.pisteTexSize || iz < 0 || iz >= this.pisteTexSize) return 0;
     return this.pisteMaskFloat[iz * this.pisteTexSize + ix];
+  }
+
+  public getPisteMarkerOffset(halfWidth: number): number {
+    const cellSize = Math.max(this.width, this.depth) / this.pisteTexSize;
+    const feather = Math.max(6, cellSize * 1.4);
+    // Compensa el suavizado de la máscara y el tamaño de píxel sin entrar en pistas vecinas.
+    return halfWidth + Math.max(2.5, feather * 0.55 - 1.76 + cellSize);
   }
 
   /** Limpia las huellas vivas grabadas en el terreno (al cambiar de estación). */

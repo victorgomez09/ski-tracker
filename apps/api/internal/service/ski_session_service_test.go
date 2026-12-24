@@ -1,13 +1,168 @@
 package service
 
 import (
+	"context"
+	"database/sql"
 	"fmt"
 	"math"
+	"os"
 	"testing"
 	"time"
 
+	"github.com/uptrace/bun"
+	"github.com/uptrace/bun/dialect/pgdialect"
+	"github.com/uptrace/bun/driver/pgdriver"
 	"github.com/victorgomez09/ski-tracker/internal/models"
+	"github.com/victorgomez09/ski-tracker/internal/store"
 )
+
+type matchingTestStore struct {
+	store.Store
+	session store.SkiSessionStore
+}
+
+func (s matchingTestStore) SkiSession() store.SkiSessionStore { return s.session }
+
+type matchingTestSessionStore struct {
+	store.SkiSessionStore
+	db *bun.DB
+}
+
+func (s matchingTestSessionStore) Raw(ctx context.Context, query, wktLine string, result interface{}) error {
+	return s.db.NewRaw(query, wktLine).Scan(ctx, result)
+}
+
+func TestFindMatchedPistePostGIS(t *testing.T) {
+	dsn := os.Getenv("SKI_TRACKER_TEST_DATABASE_URL")
+	if dsn == "" {
+		t.Skip("SKI_TRACKER_TEST_DATABASE_URL is not set")
+	}
+
+	sqlDB := sql.OpenDB(pgdriver.NewConnector(pgdriver.WithDSN(dsn)))
+	sqlDB.SetMaxOpenConns(1)
+	db := bun.NewDB(sqlDB, pgdialect.New())
+	t.Cleanup(func() { _ = db.Close() })
+	ctx := context.Background()
+
+	_, err := db.ExecContext(ctx, `CREATE TEMP TABLE ski_pistes (
+		id text PRIMARY KEY, name text, difficulty text, geometry_geojson jsonb NOT NULL
+	)`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	svc := &SkiSessionService{store: matchingTestStore{session: matchingTestSessionStore{db: db}}}
+	points := make([]models.SessionPoint, 0, 31)
+	for i := 0; i <= 10; i++ {
+		point := models.SessionPoint{Geom: fmt.Sprintf("POINT(%.7f 0)", float64(i)/1000)}
+		points = append(points, point)
+		if i == 5 {
+			for j := 0; j < 20; j++ {
+				points = append(points, point)
+			}
+		}
+	}
+
+	tests := []struct {
+		name   string
+		pistes []struct{ id, name, geometry string }
+		track  []models.SessionPoint
+		wantID string
+	}{
+		{
+			name: "crossing named piste does not beat the unnamed piste followed",
+			pistes: []struct{ id, name, geometry string }{
+				{"followed", "", "LINESTRING(0 0, 0.01 0)"},
+				{"crossing", "Crossing", "LINESTRING(0.005 -0.005, 0.005 0.005)"},
+			},
+			wantID: "followed",
+		},
+		{
+			name: "distant piste is not matched",
+			pistes: []struct{ id, name, geometry string }{
+				{"distant", "Distant", "LINESTRING(0 0.01, 0.01 0.01)"},
+			},
+		},
+		{
+			name: "crossing alone is not enough",
+			pistes: []struct{ id, name, geometry string }{
+				{"crossing", "Crossing", "LINESTRING(0.005 -0.005, 0.005 0.005)"},
+			},
+		},
+		{
+			name: "marginal proximity along the whole run is not enough",
+			pistes: []struct{ id, name, geometry string }{
+				{"marginal", "Marginal", "LINESTRING(0 0.00026, 0.01 0.00026)"},
+			},
+		},
+		{
+			name: "piste covering less than 60 percent is not matched",
+			pistes: []struct{ id, name, geometry string }{
+				{"partial", "Partial", "LINESTRING(0 0, 0.005 0)"},
+			},
+		},
+		{
+			name: "closest parallel piste wins",
+			pistes: []struct{ id, name, geometry string }{
+				{"followed", "Followed", "LINESTRING(0 0, 0.01 0)"},
+				{"parallel", "Parallel", "LINESTRING(0 0.00009, 0.01 0.00009)"},
+			},
+			wantID: "followed",
+		},
+		{
+			name: "indistinguishable pistes are not matched",
+			pistes: []struct{ id, name, geometry string }{
+				{"first", "First", "LINESTRING(0 0.00001, 0.01 0.00001)"},
+				{"second", "Second", "LINESTRING(0 -0.00001, 0.01 -0.00001)"},
+			},
+		},
+		{
+			name: "polygon containing the run",
+			pistes: []struct{ id, name, geometry string }{
+				{"area", "Area", "POLYGON((-0.001 -0.0001, 0.011 -0.0001, 0.011 0.0001, -0.001 0.0001, -0.001 -0.0001))"},
+			},
+			wantID: "area",
+		},
+		{
+			name: "stationary track is not matched",
+			pistes: []struct{ id, name, geometry string }{
+				{"near", "Near", "LINESTRING(0 0, 0.01 0)"},
+			},
+			track: []models.SessionPoint{{Geom: "POINT(0 0)"}, {Geom: "POINT(0 0)"}},
+		},
+		{name: "no pistes"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if _, err := db.ExecContext(ctx, "DELETE FROM ski_pistes"); err != nil {
+				t.Fatal(err)
+			}
+			for _, piste := range tt.pistes {
+				_, err := db.NewRaw(`INSERT INTO ski_pistes (id, name, geometry_geojson)
+					VALUES (?, ?, ST_AsGeoJSON(ST_GeomFromText(?, 4326))::jsonb)`,
+					piste.id, piste.name, piste.geometry).Exec(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			track := tt.track
+			if track == nil {
+				track = points
+			}
+			id, difficulty, _, err := svc.findMatchedPiste(ctx, track)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if tt.wantID == "" {
+				if id != nil || difficulty != "unknown" {
+					t.Fatalf("expected no match, got id=%v difficulty=%q", id, difficulty)
+				}
+			} else if id == nil || *id != tt.wantID {
+				t.Fatalf("expected piste %q, got %v", tt.wantID, id)
+			}
+		})
+	}
+}
 
 func TestNormalizeActivityType(t *testing.T) {
 	tests := []struct {
@@ -103,6 +258,42 @@ func TestCalculateElevationGainLossHysteresis(t *testing.T) {
 	}
 	if math.Abs(loss-100.0) > 0.01 {
 		t.Errorf("expected loss ~100.0m, got %f", loss)
+	}
+}
+
+func TestSegmentTrackKeepsRunAcrossProlongedStop(t *testing.T) {
+	svc := &SkiSessionService{}
+	start := time.Date(2026, 9, 3, 10, 0, 0, 0, time.UTC)
+
+	points := []models.SessionPoint{
+		{Altitude: 1500, Speed: 2, Timestamp: start},
+		{Altitude: 1499, Speed: 2, Timestamp: start.Add(time.Minute)},
+	}
+	for i := 0; i < 5; i++ {
+		points = append(points, models.SessionPoint{
+			Altitude:  1499,
+			Speed:     0,
+			Timestamp: start.Add(time.Duration(i+2) * time.Minute),
+		})
+	}
+	points = append(points,
+		models.SessionPoint{Altitude: 1498, Speed: 2, Timestamp: start.Add(7 * time.Minute)},
+		models.SessionPoint{Altitude: 1497, Speed: 2, Timestamp: start.Add(8 * time.Minute)},
+	)
+
+	segments := svc.segmentTrack(points, "snow")
+	var runs []TrackSegment
+	for _, segment := range segments {
+		if segment.Type == "run" {
+			runs = append(runs, segment)
+		}
+	}
+
+	if len(runs) != 1 {
+		t.Fatalf("expected one run segment across the stop, got %d", len(runs))
+	}
+	if len(runs[0].Points) != 9 {
+		t.Errorf("expected the run segment to retain all 9 moving and stopped points, got %d", len(runs[0].Points))
 	}
 }
 

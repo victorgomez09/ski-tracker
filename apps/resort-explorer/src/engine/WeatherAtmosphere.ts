@@ -84,7 +84,7 @@ export class WeatherAtmosphere {
   private terrain: ProceduralTerrain | null = null;
   private isAerialView = false;
   private sunAngleDeg = 128;
-  private lavenderStrength = 0.90;
+  private lavenderStrength = 0.40;
   private shadowAnchor = new THREE.Vector3(0, 80, 0);
 
   private currentPreset: WeatherPreset = 'sunny';
@@ -195,6 +195,7 @@ export class WeatherAtmosphere {
     this.dustMaterial = new THREE.PointsMaterial({
       color: 0xffffff,
       size: 0.55,
+      map: this.createSoftFlakeTexture(),
       transparent: true,
       opacity: 0.42,
       depthWrite: false,
@@ -658,9 +659,9 @@ export class WeatherAtmosphere {
       fogDensity: 0.00052,
       hemiSkyColor: new THREE.Color(0xece5f3),
       hemiGroundColor: new THREE.Color(0xa6a0bd),
-      hemiIntensity: 1.18,
-      sunColor: new THREE.Color(0xe5dff0),
-      sunIntensity: 0.82,
+      hemiIntensity: 1.42,
+      sunColor: new THREE.Color(0xf5f2fa),
+      sunIntensity: 1.12,
       sunDir: this.computeSunDirFromAngle(this.sunAngleDeg, 22.5),
       bounceColor: new THREE.Color(0xd7c9ed),
       bounceIntensity: 0.24,

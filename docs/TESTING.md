@@ -10,3 +10,14 @@
   2. Ve a los Ajustes de tu móvil > Opciones de desarrollador > Busca Seleccionar aplicación para simular ubicación (Mock locations) y elige la app que acabas de instalar.
   3. Abre esa app, dibuja una pequeña ruta de bajada en alguna montaña y dale a iniciar.
   4. Abre Ski Tracker, dale a Play, ¡y verás cómo te mueves por el mapa y las estadísticas se actualizan en vivo!
+
+## Pruebas de asociación de pistas
+
+Para ejecutar las pruebas de integración del backend, indica una base de datos PostgreSQL con PostGIS. Las pruebas utilizan una tabla temporal y no modifican las pistas existentes.
+
+```sh
+cd apps/api
+SKI_TRACKER_TEST_DATABASE_URL='<URL de PostgreSQL>' go test ./internal/service -run TestFindMatchedPistePostGIS
+```
+
+Sin esa variable, la prueba de integración se omite.

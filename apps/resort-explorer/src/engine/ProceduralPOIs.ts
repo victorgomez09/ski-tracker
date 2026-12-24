@@ -1,24 +1,44 @@
 import * as THREE from 'three';
+import { GLTFLoader, type GLTF } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 import { ProceduralTerrain } from './ProceduralTerrain.js';
 import { GeoProjection } from './GeoProjection.js';
 import { OSMResortPOI } from './ResortDataService.js';
 import { bakeColoredGeometry } from './AlpineSnowMaterial.js';
+import { extractModelGeometry } from './LowPolyModel.js';
 
 export interface BaseClusterAnchor {
   x: number;
   z: number;
 }
 
+interface BuildingModel {
+  body: THREE.BufferGeometry;
+  windows: THREE.BufferGeometry;
+}
+
+interface BuildingModels {
+  lodge: BuildingModel;
+  restaurant: BuildingModel;
+  patrol: BuildingModel;
+}
+
 /**
- * Generador procedural 3D de edificios, base y Puntos de Interés (POIs)
+ * Generador 3D de edificios, base y Puntos de Interés (POIs)
  * con geometría combinada y colores de vértice (1 solo draw call):
- * - Chalets de cafetería, restaurante, alquiler, taquillas e info: muros piedra/madera + tejado de pizarra nevado.
- * - Si la estación no trae POIs explícitos, genera el complejo de Base (3 chalets + aparcamiento) del código original.
+ * - Modelos low poly para alojamientos, restaurantes y primeros auxilios.
+ * - Si la estación no trae POIs explícitos, genera un complejo de base.
  */
 export class ProceduralPOIs {
   public group: THREE.Group = new THREE.Group();
   private windowMat: THREE.MeshStandardMaterial;
+  private models: BuildingModels | null = null;
+  private buildInputs: {
+    terrain: ProceduralTerrain;
+    projection: GeoProjection;
+    pois: OSMResortPOI[];
+    baseAnchor?: BaseClusterAnchor;
+  };
 
   constructor(
     terrain: ProceduralTerrain,
@@ -32,7 +52,9 @@ export class ProceduralPOIs {
       emissiveIntensity: 0,
       roughness: 0.25,
     });
+    this.buildInputs = { terrain, projection, pois, baseAnchor };
     this.buildPOIs(terrain, projection, pois, baseAnchor);
+    this.loadModels();
   }
 
   /** Activa o apaga la iluminación cálida de las ventanas de refugios y edificios base en modo noche. */
@@ -47,6 +69,7 @@ export class ProceduralPOIs {
     pois: OSMResortPOI[] = [],
     baseAnchor?: BaseClusterAnchor
   ) {
+    this.buildInputs = { terrain, projection, pois, baseAnchor };
     while (this.group.children.length > 0) {
       const child = this.group.children[0];
       this.group.remove(child);
@@ -65,6 +88,54 @@ export class ProceduralPOIs {
       });
     }
     this.buildPOIs(terrain, projection, pois, baseAnchor);
+  }
+
+  private loadModels() {
+    const loader = new GLTFLoader();
+    const urls = [
+      new URL('../assets/buildings/lodge-hall.glb', import.meta.url).href,
+      new URL('../assets/buildings/mountain-restaurant.glb', import.meta.url).href,
+      new URL('../assets/buildings/patrol-hut.glb', import.meta.url).href,
+    ];
+    Promise.all(urls.map((url) => loader.loadAsync(url)))
+      .then(([lodge, restaurant, patrol]) => {
+        this.models = {
+          lodge: this.prepareModel(lodge),
+          restaurant: this.prepareModel(restaurant),
+          patrol: this.prepareModel(patrol),
+        };
+        const { terrain, projection, pois, baseAnchor } = this.buildInputs;
+        this.rebuild(terrain, projection, pois, baseAnchor);
+      })
+      .catch((error: unknown) => {
+        console.error('No se pudieron cargar los modelos de edificios; se mantienen los edificios procedurales.', error);
+      });
+  }
+
+  private prepareModel(gltf: GLTF): BuildingModel {
+    return {
+      body: extractModelGeometry(gltf.scene, (material) => material.name !== 'ice'),
+      windows: extractModelGeometry(gltf.scene, (material) => material.name === 'ice', false),
+    };
+  }
+
+  private appendModel(
+    model: BuildingModel,
+    x: number,
+    y: number,
+    z: number,
+    rotation: number,
+    scale: number,
+    parts: THREE.BufferGeometry[],
+    windowParts: THREE.BufferGeometry[]
+  ) {
+    const matrix = new THREE.Matrix4().compose(
+      new THREE.Vector3(x, y - 0.4, z),
+      new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), rotation),
+      new THREE.Vector3(scale, scale, scale)
+    );
+    parts.push(model.body.clone().applyMatrix4(matrix));
+    windowParts.push(model.windows.clone().applyMatrix4(matrix));
   }
 
   /** Fusiona geometrías de edificios de POIs y del núcleo base para renderizarlos en mínimas llamadas. */
@@ -101,6 +172,17 @@ export class ProceduralPOIs {
         deck.translate(x, y + 0.2, z);
         parts.push(bakeColoredGeometry(deck, 0x6b584b, 0xdce2ee, y - 0.2, y + 0.6));
         deck.dispose();
+        return;
+      }
+
+      if (this.models) {
+        const model = poi.category === 'first_aid'
+          ? this.models.patrol
+          : poi.category === 'restaurant' || poi.category === 'cafe'
+            ? this.models.restaurant
+            : this.models.lodge;
+        const scale = poi.category === 'hotel' ? 1.35 : poi.category === 'first_aid' ? 1.2 : 1;
+        this.appendModel(model, x, y, z, rot, scale, parts, windowParts);
         return;
       }
 
@@ -145,7 +227,10 @@ export class ProceduralPOIs {
       const win = new THREE.BoxGeometry(w * 0.68, 1.3, d + 0.16);
       win.rotateY(rot);
       win.translate(x, y + h * 0.55, z);
-      windowParts.push(win);
+      const windowGeometry = win.toNonIndexed();
+      windowGeometry.deleteAttribute('uv');
+      windowParts.push(windowGeometry);
+      win.dispose();
     });
 
     if (windowParts.length > 0) {
@@ -178,9 +263,9 @@ export class ProceduralPOIs {
     windowParts: THREE.BufferGeometry[]
   ) {
     const chalets = [
-      { ox: 22, oz: -28, w: 34, h: 7.5, d: 15, rot: 0.08 },
-      { ox: -26, oz: -22, w: 22, h: 6.2, d: 13, rot: -0.05 },
-      { ox: 58, oz: -42, w: 20, h: 5.5, d: 12, rot: 0.12 },
+      { ox: 22, oz: -28, w: 34, h: 7.5, d: 15, rot: 0.08, model: 'lodge' as const, scale: 1.5 },
+      { ox: -26, oz: -22, w: 22, h: 6.2, d: 13, rot: -0.05, model: 'restaurant' as const, scale: 1 },
+      { ox: 58, oz: -42, w: 20, h: 5.5, d: 12, rot: 0.12, model: 'lodge' as const, scale: 1 },
     ];
 
     chalets.forEach((c) => {
@@ -188,6 +273,11 @@ export class ProceduralPOIs {
       const cz = bz + c.oz;
       if (terrain.samplePisteMaskAt(cx, cz) > 0.35) return;
       const y = terrain.getElevationAt(cx, cz);
+
+      if (this.models) {
+        this.appendModel(this.models[c.model], cx, y, cz, c.rot, c.scale, parts, windowParts);
+        return;
+      }
 
       const wall = new THREE.BoxGeometry(c.w, c.h, c.d);
       wall.rotateY(c.rot);
@@ -206,7 +296,10 @@ export class ProceduralPOIs {
       const win = new THREE.BoxGeometry(c.w * 0.68, 1.4, c.d + 0.16);
       win.rotateY(c.rot);
       win.translate(cx, y + c.h * 0.56, cz);
-      windowParts.push(win);
+      const windowGeometry = win.toNonIndexed();
+      windowGeometry.deleteAttribute('uv');
+      windowParts.push(windowGeometry);
+      win.dispose();
     });
 
     const parkX = bx;

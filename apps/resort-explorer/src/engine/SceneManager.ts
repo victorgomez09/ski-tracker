@@ -31,9 +31,9 @@ export interface ShaderPreset {
 
 export const DEFAULT_SHADER_PRESET: ShaderPreset = {
   sunAngle: 128,
-  lavenderStrength: 0.9,
-  corduroyDepth: 1.25,
-  trackDepth: 1.3,
+  lavenderStrength: 0.4,
+  corduroyDepth: 0.65,
+  trackDepth: 1.1,
   rockAmount: 0,
   wireframe: false,
 };
@@ -1122,6 +1122,7 @@ export class SceneManager {
       }
       this.weather?.setShadowAnchor(new THREE.Vector3(0, (this.terrain?.verticalDropMeters || 300) * 0.4, 0));
     }
+
 
     if (this.weather) {
       const skierPos = this.mode === 'skier' && this.skier ? this.skier.position : undefined;
