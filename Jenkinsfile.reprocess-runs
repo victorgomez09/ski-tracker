@@ -4,7 +4,7 @@ pipeline {
     parameters {
         string(
             name: 'DATABASE_URL',
-            defaultValue: 'postgres://ski_tracker:ski_tracker@192.168.1.132:5434/ski_tracker?sslmode=disable',
+            defaultValue: 'postgres://ski_tracker:ski_tracker@postgres:5432/ski_tracker?sslmode=disable',
             description: 'PostgreSQL connection string'
         )
         string(
