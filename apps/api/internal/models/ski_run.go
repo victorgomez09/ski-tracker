@@ -7,6 +7,9 @@ import (
 	"github.com/uptrace/bun"
 )
 
+// RunsVersion identifies the run detection logic. Increase it to have saved sessions reprocessed.
+const RunsVersion = 1
+
 type SkiRun struct {
 	bun.BaseModel `bun:"table:ski_runs,alias:sr"`
 

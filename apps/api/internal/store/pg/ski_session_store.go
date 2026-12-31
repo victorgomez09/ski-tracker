@@ -25,7 +25,7 @@ func (u *skiSessionStore) List(ctx context.Context) ([]models.SkiSession, error)
 	var sessions []models.SkiSession
 	err := u.db.NewSelect().
 		Model(&sessions).
-		Relation("Runs").
+		Relation("Runs", orderRuns).
 		Relation("Runs.MatchedPiste").
 		Relation("User").
 		Relation("Resort").
@@ -41,11 +41,36 @@ func (u *skiSessionStore) List(ctx context.Context) ([]models.SkiSession, error)
 	return sessions, nil
 }
 
+func (u *skiSessionStore) SetRunsVersion(ctx context.Context, sessionID uuid.UUID, version int) error {
+	_, err := u.db.ExecContext(ctx, "UPDATE ski_sessions SET runs_version = ? WHERE id = ?", version, sessionID)
+	return err
+}
+
+func (u *skiSessionStore) ListPendingRunsIDs(ctx context.Context, version int) ([]uuid.UUID, error) {
+	var ids []uuid.UUID
+	err := u.db.NewSelect().
+		Model((*models.SkiSession)(nil)).
+		Column("id").
+		Where("end_time IS NOT NULL").
+		Where("runs_version < ?", version).
+		Where("LOWER(activity_type) IN ('ski', 'snowboard', 'snow')").
+		Order("start_time ASC").
+		Scan(ctx, &ids)
+	if err != nil {
+		return nil, err
+	}
+	return ids, nil
+}
+
+func orderRuns(q *bun.SelectQuery) *bun.SelectQuery {
+	return q.Order("sr.created_at ASC")
+}
+
 func (u *skiSessionStore) ListByResortID(ctx context.Context, resortID string, userID uuid.UUID) ([]models.SkiSession, error) {
 	var sessions []models.SkiSession
 	err := u.db.NewSelect().
 		Model(&sessions).
-		Relation("Runs").
+		Relation("Runs", orderRuns).
 		Relation("Runs.MatchedPiste").
 		Relation("User").
 		Relation("Photos").
@@ -63,7 +88,7 @@ func (u *skiSessionStore) ListByUserID(ctx context.Context, userID uuid.UUID) ([
 	var sessions []models.SkiSession
 	err := u.db.NewSelect().
 		Model(&sessions).
-		Relation("Runs").
+		Relation("Runs", orderRuns).
 		Relation("Runs.MatchedPiste").
 		Relation("User").
 		Relation("Photos").
@@ -80,7 +105,7 @@ func (u *skiSessionStore) GetByID(ctx context.Context, sessionID uuid.UUID) (*mo
 	var session models.SkiSession
 	err := u.db.NewSelect().
 		Model(&session).
-		Relation("Runs").
+		Relation("Runs", orderRuns).
 		Relation("Runs.MatchedPiste").
 		Relation("User").
 		Relation("Resort").
@@ -155,7 +180,7 @@ func (u *skiSessionStore) ListFriendsSessions(ctx context.Context, userID uuid.U
 
 	err := u.db.NewSelect().
 		Model(&sessions).
-		Relation("Runs").
+		Relation("Runs", orderRuns).
 		Relation("Runs.MatchedPiste").
 		Relation("User").
 		Relation("Resort").

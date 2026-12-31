@@ -225,14 +225,16 @@ func (s *SkiSessionService) processSessionAsync(ctx context.Context, sessionID u
 	if isSnowActivity(session.ActivityType) {
 		// --- SNOW PIPELINE: Segmentation into lifts & runs + Map Matching ---
 		s.logger.Info("executing snow processing pipeline", "session_id", sessionID, "activity", session.ActivityType)
-		segments := s.segmentTrack(smoothedPoints, session.ActivityType)
-
-		for _, seg := range segments {
-			if seg.Type == "run" && len(seg.Points) > 10 {
-				if err := s.processRunEnrichment(ctx, sessionID, seg.Points); err != nil {
-					s.logger.Error("failed to process and enrich detected run", "error", err)
-				}
-			}
+		runs, matchErr := s.buildSkiRuns(ctx, sessionID, points)
+		if matchErr != nil {
+			s.logger.Warn("could not match some runs to any piste", "session_id", sessionID, "error", matchErr)
+		}
+		version := models.RunsVersion
+		if matchErr != nil {
+			version = 0 // let the scheduled reprocessing retry the matching
+		}
+		if err := s.store.SkiRun().ReplaceBySessionID(ctx, sessionID, runs, version); err != nil {
+			s.logger.Error("failed to save ski runs", "session_id", sessionID, "error", err)
 		}
 
 		// Calculate session-wide metrics for snow
@@ -278,115 +280,151 @@ type TrackSegment struct {
 	Points []models.SessionPoint
 }
 
-func (s *SkiSessionService) segmentTrack(points []models.SessionPoint, activityType string) []TrackSegment {
+// runReversalMeters is the altitude change needed to switch between run and lift.
+// Smaller climbs (flats, short uphills, GPS noise) stay inside the current run.
+const runReversalMeters = 20.0
+
+// segmentTrack splits a track by altitude only, so elapsed time never ends a run.
+func (s *SkiSessionService) segmentTrack(points []models.SessionPoint) []TrackSegment {
 	var segments []TrackSegment
-	if len(points) == 0 {
-		return segments
-	}
-
 	currentType := "unknown"
-	var currentPoints []models.SessionPoint
+	start, low, high := 0, 0, 0
 
-	minSpeedInactive := 0.5 // m/s
-	inactivityDuration := 2 * time.Minute
-	runMinSpeed := 1.0 // m/s
-
-	if activityType == "snow" {
-		minSpeedInactive = 0.3
-		inactivityDuration = 4 * time.Minute
-		runMinSpeed = 0.4
+	cut := func(at int, nextType string) {
+		if at > start {
+			segments = append(segments, TrackSegment{Type: currentType, Points: points[start:at]})
+			start = at
+		}
+		currentType = nextType
 	}
 
-	for i := 0; i < len(points); i++ {
-		p := points[i]
-
-		// Check for prolonged stops
-		if p.Speed < minSpeedInactive {
-			if s.isProlongedStop(points, i, inactivityDuration, runMinSpeed) {
-				if currentType == "run" {
-					for i < len(points) && points[i].Speed < minSpeedInactive {
-						currentPoints = append(currentPoints, points[i])
-						i++
-					}
-					i--
-					continue
-				}
-
-				if len(currentPoints) > 0 {
-					segments = append(segments, TrackSegment{Type: currentType, Points: currentPoints})
-					currentPoints = []models.SessionPoint{}
-				}
-				currentType = "inactive"
-				for i < len(points) && points[i].Speed < minSpeedInactive {
-					currentPoints = append(currentPoints, points[i])
-					i++
-				}
-				i--
-				continue
-			}
+	for i, p := range points {
+		if p.Altitude < points[low].Altitude {
+			low = i
+		}
+		if p.Altitude > points[high].Altitude {
+			high = i
 		}
 
-		// Altitude and speed heuristic
-		pointType := currentType
-		if i > 0 {
-			altDiff := p.Altitude - points[i-1].Altitude
-			if altDiff > 0.8 {
-				pointType = "lift"
-			} else if altDiff < -0.8 && p.Speed > runMinSpeed {
-				pointType = "run"
-			}
-		}
-
-		if currentType == "unknown" {
-			currentType = pointType
-		}
-
-		if currentType == pointType {
-			currentPoints = append(currentPoints, p)
-		} else {
-			if len(currentPoints) > 0 {
-				segments = append(segments, TrackSegment{Type: currentType, Points: currentPoints})
-			}
-			currentType = pointType
-			currentPoints = []models.SessionPoint{p}
+		if currentType != "lift" && p.Altitude-points[low].Altitude >= runReversalMeters {
+			cut(low, "lift")
+			high = i
+		} else if currentType != "run" && points[high].Altitude-p.Altitude >= runReversalMeters {
+			cut(high, "run")
+			low = i
 		}
 	}
 
-	if len(currentPoints) > 0 {
-		segments = append(segments, TrackSegment{Type: currentType, Points: currentPoints})
+	if start < len(points) {
+		segments = append(segments, TrackSegment{Type: currentType, Points: points[start:]})
 	}
 
 	return segments
 }
 
-func (s *SkiSessionService) isProlongedStop(points []models.SessionPoint, currentIndex int, threshold time.Duration, runMinSpeed float64) bool {
-	startTime := points[currentIndex].Timestamp
-	for j := currentIndex; j < len(points); j++ {
-		if points[j].Speed > runMinSpeed {
-			return points[j].Timestamp.Sub(startTime) >= threshold
+// buildSkiRuns detects the runs of a session using only the points recorded in motion,
+// so the result does not depend on how long the skier stood still.
+// Runs are always returned; the error reports piste matching failures.
+func (s *SkiSessionService) buildSkiRuns(ctx context.Context, sessionID uuid.UUID, points []models.SessionPoint) ([]models.SkiRun, error) {
+	var moving []models.SessionPoint
+	for _, p := range points {
+		if p.Speed >= getMovingSpeedThreshold("ski") {
+			moving = append(moving, p)
 		}
 	}
-	return false
-}
 
-func (s *SkiSessionService) processRunEnrichment(ctx context.Context, sessionID uuid.UUID, runPoints []models.SessionPoint) error {
-	if len(runPoints) == 0 {
-		return nil
+	var runs []models.SkiRun
+	var matchErr error
+	for _, seg := range s.segmentTrack(s.applyMovingAverage(moving, 3)) {
+		if seg.Type != "run" || len(seg.Points) <= 10 {
+			continue
+		}
+		run, err := s.enrichRun(ctx, sessionID, seg.Points)
+		if err != nil {
+			matchErr = err
+		}
+		runs = append(runs, run)
 	}
 
+	return runs, matchErr
+}
+
+// ReprocessRuns recalculates the saved runs of a finished snow session.
+// It returns the previous and new number of runs; nothing is written when apply is false.
+func (s *SkiSessionService) ReprocessRuns(ctx context.Context, sessionID uuid.UUID, apply bool) (before, after int, err error) {
+	session, err := s.store.SkiSession().GetByID(ctx, sessionID)
+	if err != nil {
+		return 0, 0, fmt.Errorf("failed to get session details: %w", err)
+	}
+	before = len(session.Runs)
+	if !isSnowActivity(session.ActivityType) || session.EndTime == nil || session.EndTime.IsZero() {
+		return before, before, nil
+	}
+
+	points, err := s.store.SessionPoint().GetBySessionID(ctx, sessionID)
+	if err != nil {
+		return before, before, fmt.Errorf("failed to get session points: %w", err)
+	}
+
+	runs, err := s.buildSkiRuns(ctx, sessionID, points)
+	if err != nil {
+		return before, before, fmt.Errorf("failed to match runs to pistes: %w", err)
+	}
+	// Never wipe saved runs when the stored points yield none.
+	if len(runs) == 0 {
+		if apply && len(points) > 0 {
+			if err := s.store.SkiSession().SetRunsVersion(ctx, sessionID, models.RunsVersion); err != nil {
+				return before, before, fmt.Errorf("failed to mark session as processed: %w", err)
+			}
+		}
+		return before, before, nil
+	}
+
+	if apply {
+		if err := s.store.SkiRun().ReplaceBySessionID(ctx, sessionID, runs, models.RunsVersion); err != nil {
+			return before, before, fmt.Errorf("failed to replace ski runs: %w", err)
+		}
+	}
+
+	return before, len(runs), nil
+}
+
+// ReprocessPendingRuns reprocesses the finished sessions saved with an older run detection logic.
+func (s *SkiSessionService) ReprocessPendingRuns(ctx context.Context, apply bool) error {
+	ids, err := s.store.SkiSession().ListPendingRunsIDs(ctx, models.RunsVersion)
+	if err != nil {
+		return fmt.Errorf("failed to list pending sessions: %w", err)
+	}
+
+	failed := 0
+	for i, id := range ids {
+		before, after, err := s.ReprocessRuns(ctx, id, apply)
+		if err != nil {
+			failed++
+			s.logger.Error("failed to reprocess session", "session_id", id, "error", err)
+			continue
+		}
+		s.logger.Info("session runs reprocessed", "session_id", id, "progress", fmt.Sprintf("%d/%d", i+1, len(ids)),
+			"before", before, "after", after, "dry_run", !apply)
+	}
+
+	if failed > 0 {
+		return fmt.Errorf("failed to reprocess %d of %d sessions", failed, len(ids))
+	}
+	return nil
+}
+
+func (s *SkiSessionService) enrichRun(ctx context.Context, sessionID uuid.UUID, runPoints []models.SessionPoint) (models.SkiRun, error) {
 	// 1. Calculate physical metrics of the run (Vertical drop, speeds, distance)
 	metrics := s.calculatePhysicalMetrics(runPoints)
 
 	// 2. Perform spatial Map Matching using PostGIS and the geometry_geojson (jsonb) columns
 	matchedPisteID, difficulty, pisteName, err := s.findMatchedPiste(ctx, runPoints)
-	if err != nil {
-		s.logger.Warn("could not match run to any piste", "error", err)
-	}
 	metrics.MatchedPisteID = matchedPisteID
 	metrics.PredominantDiff = difficulty
 
 	// 3. Create the processed run model to save it in the database
-	skiRun := &models.SkiRun{
+	return models.SkiRun{
 		SessionID:       sessionID,
 		VerticalDrop:    metrics.VerticalDrop,
 		MaxSpeed:        metrics.MaxSpeed,
@@ -398,26 +436,9 @@ func (s *SkiSessionService) processRunEnrichment(ctx context.Context, sessionID 
 		PisteName:       pisteName,
 		PredominantDiff: metrics.PredominantDiff,
 		TotalPoints:     len(runPoints),
-	}
-	_, err = s.store.SkiRun().Create(ctx, skiRun)
-	if err != nil {
-		return fmt.Errorf("failed to save enriched ski run: %w", err)
-	}
-
-	pName := "none"
-	if pisteName != nil {
-		pName = *pisteName
-	}
-
-	s.logger.Info("run processed and enriched",
-		"session_id", sessionID,
-		"piste_id", metrics.MatchedPisteID,
-		"piste_name", pName,
-		"difficulty", metrics.PredominantDiff,
-		"distance_m", metrics.TotalDistance,
-	)
-
-	return nil
+		// Runs are listed by creation date, so use the moment each one started.
+		CreatedAt: runPoints[0].Timestamp,
+	}, err
 }
 
 // -------------------------------------------------------------------------

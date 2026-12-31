@@ -21,6 +21,8 @@ type Config struct {
 
 type SyncConfig struct {
 	CronSchedule string // Cron expression (e.g. "@monthly", "@weekly") or empty/disabled
+
+	ReprocessRunsSchedule string // Cron expression to reprocess outdated ski runs, or empty/disabled
 }
 
 type ServerConfig struct {
@@ -97,6 +99,8 @@ func Load() (*Config, error) {
 		},
 		Sync: SyncConfig{
 			CronSchedule: envStr("SYNC_PISTES_CRON", ""),
+
+			ReprocessRunsSchedule: envStr("REPROCESS_RUNS_CRON", ""),
 		},
 	}
 

@@ -45,6 +45,7 @@ import { OverlappingPistesModal } from './overlapping-pistes-modal';
 import { MeetingPoint } from '../../models/meeting-point.model';
 import { meetingPointService } from '../../services/meeting-point.service';
 import { SkiRoutingEngine, RouteResult, SkillLevel, RouteLeg, calculateDistanceM } from '../../utils/ski-routing.util';
+import { segmentRuns } from '../../utils/segment-runs';
 import api from 'interceptor/api';
 
 const PREF_3D_STORAGE_KEY = 'PREF_MAP_3D';
@@ -754,40 +755,8 @@ export default function InteractiveSkiMap() {
             return [];
         }
 
-        let currentType = 'unknown';
-        let currentPoints: any[] = [];
-        const result: { type: string; points: any[] }[] = [];
-
-        for (let i = 0; i < trackPoints.length; i++) {
-            const p = trackPoints[i];
-            let pType = currentType;
-            if (i > 0) {
-                const prev = trackPoints[i - 1];
-                const altDiff = p.altitude - prev.altitude;
-                if (altDiff > 0.8) {
-                    pType = 'lift';
-                } else if (altDiff < -0.8 && p.speed > 1.0) {
-                    pType = 'run';
-                }
-            }
-            if (currentType === 'unknown') currentType = pType;
-
-            if (currentType === pType) {
-                currentPoints.push(p);
-            } else {
-                if (currentPoints.length > 0) {
-                    result.push({ type: currentType, points: currentPoints });
-                }
-                currentType = pType;
-                currentPoints = [p];
-            }
-        }
-        if (currentPoints.length > 0) {
-            result.push({ type: currentType, points: currentPoints });
-        }
-
-        return result
-            .filter(r => r.type === 'run' && r.points.length > 5)
+        return segmentRuns<any>(trackPoints)
+            .map(points => ({ points }))
             .map((r, idx) => {
                 const startAlt = r.points[0].altitude;
                 const endAlt = r.points[r.points.length - 1].altitude;

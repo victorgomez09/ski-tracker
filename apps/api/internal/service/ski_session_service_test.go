@@ -6,9 +6,11 @@ import (
 	"fmt"
 	"math"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/uptrace/bun"
 	"github.com/uptrace/bun/dialect/pgdialect"
 	"github.com/uptrace/bun/driver/pgdriver"
@@ -265,35 +267,51 @@ func TestSegmentTrackKeepsRunAcrossProlongedStop(t *testing.T) {
 	svc := &SkiSessionService{}
 	start := time.Date(2026, 9, 3, 10, 0, 0, 0, time.UTC)
 
-	points := []models.SessionPoint{
-		{Altitude: 1500, Speed: 2, Timestamp: start},
-		{Altitude: 1499, Speed: 2, Timestamp: start.Add(time.Minute)},
-	}
-	for i := 0; i < 5; i++ {
-		points = append(points, models.SessionPoint{
-			Altitude:  1499,
-			Speed:     0,
-			Timestamp: start.Add(time.Duration(i+2) * time.Minute),
-		})
-	}
-	points = append(points,
-		models.SessionPoint{Altitude: 1498, Speed: 2, Timestamp: start.Add(7 * time.Minute)},
-		models.SessionPoint{Altitude: 1497, Speed: 2, Timestamp: start.Add(8 * time.Minute)},
-	)
-
-	segments := svc.segmentTrack(points, "snow")
-	var runs []TrackSegment
-	for _, segment := range segments {
-		if segment.Type == "run" {
-			runs = append(runs, segment)
+	// Descends 200m, rides 200m up and descends again, stopping halfway down the first run.
+	track := func(stoppedPoints int) []models.SessionPoint {
+		var points []models.SessionPoint
+		add := func(altitude, speed float64) {
+			points = append(points, models.SessionPoint{
+				Altitude:  altitude,
+				Speed:     speed,
+				Timestamp: start.Add(time.Duration(len(points)) * time.Second),
+			})
 		}
+		for alt := 2000.0; alt >= 1900; alt -= 5 {
+			add(alt, 8)
+		}
+		for i := 0; i < stoppedPoints; i++ {
+			add(1900+float64(i%3)*15, 0) // GPS altitude noise while standing still
+		}
+		add(1908, 3) // short uphill inside the piste
+		for alt := 1895.0; alt >= 1800; alt -= 5 {
+			add(alt, 8)
+		}
+		for alt := 1810.0; alt <= 2000; alt += 10 {
+			add(alt, 3)
+		}
+		for alt := 1990.0; alt >= 1800; alt -= 10 {
+			add(alt, 8)
+		}
+		return points
 	}
 
-	if len(runs) != 1 {
-		t.Fatalf("expected one run segment across the stop, got %d", len(runs))
+	ctx := context.Background()
+	want, _ := svc.buildSkiRuns(ctx, uuid.Nil, track(0))
+	if len(want) != 2 {
+		t.Fatalf("expected two runs, got %d", len(want))
 	}
-	if len(runs[0].Points) != 9 {
-		t.Errorf("expected the run segment to retain all 9 moving and stopped points, got %d", len(runs[0].Points))
+	for _, stopped := range []int{5, 3600} {
+		got, _ := svc.buildSkiRuns(ctx, uuid.Nil, track(stopped))
+		// Stops shift later timestamps, which only affects CreatedAt.
+		for i := range got {
+			if i < len(want) {
+				got[i].CreatedAt = want[i].CreatedAt
+			}
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Errorf("%d stopped points changed the runs: got %+v, want %+v", stopped, got, want)
+		}
 	}
 }
 

@@ -94,6 +94,8 @@ type UserStore interface {
 type SkiSessionStore interface {
 	Raw(ctx context.Context, query string, wktLine string, result interface{}) error
 	List(ctx context.Context) ([]models.SkiSession, error)
+	ListPendingRunsIDs(ctx context.Context, version int) ([]uuid.UUID, error)
+	SetRunsVersion(ctx context.Context, sessionID uuid.UUID, version int) error
 	ListByResortID(ctx context.Context, resortID string, userID uuid.UUID) ([]models.SkiSession, error)
 	ListByUserID(ctx context.Context, userID uuid.UUID) ([]models.SkiSession, error)
 	GetByID(ctx context.Context, sessionID uuid.UUID) (*models.SkiSession, error)
@@ -111,7 +113,7 @@ type SessionPointStore interface {
 }
 
 type SkiRunStore interface {
-	Create(ctx context.Context, run *models.SkiRun) (*models.SkiRun, error)
+	ReplaceBySessionID(ctx context.Context, sessionID uuid.UUID, runs []models.SkiRun, version int) error
 }
 
 type FriendshipStore interface {

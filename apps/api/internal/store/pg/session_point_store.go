@@ -19,6 +19,7 @@ func (u *sessionPointStore) GetBySessionID(ctx context.Context, sessionID uuid.U
 		ColumnExpr("ST_AsText(geom) AS geom").
 		Model(&points).
 		Where("session_id = ?", sessionID).
+		Order("timestamp ASC").
 		Scan(ctx)
 	if err != nil {
 		return nil, err

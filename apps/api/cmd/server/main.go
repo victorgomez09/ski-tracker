@@ -139,6 +139,22 @@ func main() {
 		logger.Info("periodic sync cron job is disabled (set SYNC_PISTES_CRON to enable, e.g. '@monthly')")
 	}
 
+	var runsCron *cron.Cron
+	if schedule := cfg.Sync.ReprocessRunsSchedule; schedule != "" && schedule != "disabled" && schedule != "false" {
+		logger.Info("starting cron job to reprocess ski runs", slog.String("schedule", schedule))
+		runsCron = cron.New(cron.WithChain(cron.SkipIfStillRunning(cron.DefaultLogger)))
+		_, err = runsCron.AddFunc(schedule, func() {
+			if err := services.SkiSession.ReprocessPendingRuns(context.Background(), true); err != nil {
+				logger.Error("failed to reprocess ski runs", slog.Any("error", err))
+			}
+		})
+		if err != nil {
+			logger.Error("failed to register ski runs cron job", slog.Any("error", err))
+			os.Exit(1)
+		}
+		runsCron.Start()
+	}
+
 	// Initial sync on startup (only in non-development envs, and only if DB is empty)
 	if cfg.Server.Env != "development" {
 		go func() {
@@ -171,6 +187,9 @@ func main() {
 	logger.Info("shutting down server...")
 	if cronRunner != nil {
 		cronRunner.Stop()
+	}
+	if runsCron != nil {
+		runsCron.Stop()
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), cfg.Server.ShutdownTimeout)
 	defer cancel()

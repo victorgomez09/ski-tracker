@@ -54,6 +54,8 @@ services:
       - APP_ENV=production              
       - OTA_PUBLISH_SECRET=${OTA_PUBLISH_SECRET}
       - SYNC_PISTES_CRON=${SYNC_PISTES_CRON:-0 0 * * *}
+      # Disabled when empty, e.g. REPROCESS_RUNS_CRON="30 3 * * *"
+      - REPROCESS_RUNS_CRON=${REPROCESS_RUNS_CRON:-}
     depends_on:
       postgres:
         condition: service_healthy

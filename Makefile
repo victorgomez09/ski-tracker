@@ -41,6 +41,9 @@ build: build-api build-web build-explorer ## Build all
 build-data: docker-up ## Start data script
 	cd $(API_DIR) && go run ./cmd/scripts
 
+reprocess-runs: ## Recalculate saved ski runs, dry run by default (ARGS='-apply -session-id=<uuid>')
+	cd $(API_DIR) && $(GO) run ./cmd/reprocess-runs $(ARGS)
+
 build-api: ## Build Go API binary
 	cd $(API_DIR) && $(GO) build $(GOFLAGS) -o ../../$(BIN_DIR)/vipas-api ./cmd/server
 	cd $(API_DIR) && $(GO) build $(GOFLAGS) -o ../../$(BIN_DIR)/vipas-worker ./cmd/worker
