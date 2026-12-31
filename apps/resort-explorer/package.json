@@ -2,6 +2,7 @@
   "name": "resort-explorer",
   "private": true,
   "version": "0.1.0",
+  "packageManager": "pnpm@12.30.1",
   "type": "module",
   "scripts": {
     "dev": "vite --host --port 5174",
@@ -23,10 +24,5 @@
     "tailwindcss": "4.3.3",
     "typescript": "^5.8.0",
     "vite": "^6.2.0"
-  },
-  "pnpm": {
-    "onlyBuiltDependencies": [
-      "esbuild"
-    ]
   }
 }
