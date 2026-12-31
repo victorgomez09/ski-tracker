@@ -1,0 +1,60 @@
+pipeline {
+    agent any
+
+    environment {
+        WEB_DIR = 'apps/web'
+        DEPLOY_DIR = 'deploy'
+    }
+
+    stages {
+        stage('Install & Build Check') {
+            agent {
+                docker {
+                    image 'node:22'
+                    args '-u root'
+                }
+            }
+            steps {
+                dir("${WEB_DIR}") {
+                    echo 'Installing dependencies and exporting the Expo web app...'
+                    sh 'corepack enable && pnpm install --frozen-lockfile && pnpm exec expo export --platform web --output-dir dist'
+                }
+            }
+        }
+
+        stage('Docker Build') {
+            steps {
+                dir("${DEPLOY_DIR}") {
+                    echo 'Building Expo web Docker image via Docker Compose (no cache)...'
+                    sh 'docker compose build --no-cache web'
+                }
+            }
+        }
+
+        stage('Docker Deploy') {
+            steps {
+                dir("${DEPLOY_DIR}") {
+                    echo 'Stopping and removing old Web container...'
+                    sh 'docker compose stop web || true'
+                    sh 'docker compose rm -f web || true'
+                    echo 'Deploying Web service...'
+                    sh 'docker compose up -d --force-recreate web'
+                    echo 'Cleaning up dangling images...'
+                    sh 'docker image prune -f'
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+        }
+        success {
+            echo 'Web deployment completed successfully!'
+        }
+        failure {
+            echo 'Web deployment failed. Please check the logs.'
+        }
+    }
+}

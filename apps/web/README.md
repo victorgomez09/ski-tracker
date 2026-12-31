@@ -18,3 +18,10 @@ List of devices attached
 
 adb reverse tcp:8082 tcp:8082
 ```
+
+## Web production deployment
+
+The `Jenkinsfile.web` pipeline exports the Expo app for web, builds the Nginx
+container, and deploys the `web` service from `deploy/docker-compose.yaml`.
+The site is exposed on port `3000` by default; set `WEB_PORT` in the deployment
+environment to change it.

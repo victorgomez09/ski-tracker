@@ -76,6 +76,15 @@ services:
       api:
         condition: service_started
 
+  web:
+    build:
+      context: ../apps/web
+      dockerfile: Dockerfile
+    container_name: ski_tracker-web
+    restart: unless-stopped
+    ports:
+      - "${WEB_PORT:-3000}:80"
+
 volumes:
   minio_tracker:
   pgdata_tracker:
