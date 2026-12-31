@@ -1,0 +1,47 @@
+pipeline {
+    agent any
+
+    parameters {
+        string(
+            name: 'DATABASE_URL',
+            defaultValue: 'postgres://ski_tracker:ski_tracker@192.168.1.132:5434/ski_tracker?sslmode=disable',
+            description: 'PostgreSQL connection string'
+        )
+        string(
+            name: 'SESSION_ID',
+            defaultValue: '',
+            description: 'Opcional: UUID de una sesión concreta (vacío = todas las pendientes)'
+        )
+    }
+
+    environment {
+        API_DIR = 'apps/api'
+    }
+
+    stages {
+        stage('Reprocess Runs') {
+            steps {
+                dir("${API_DIR}") {
+                    script {
+                        def sessionFlag = params.SESSION_ID?.trim() ? "-session-id=\"${params.SESSION_ID.trim()}\"" : ''
+                        withEnv(["DATABASE_URL=${params.DATABASE_URL}"]) {
+                            sh "go run ./cmd/reprocess-runs ${sessionFlag} -apply"
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    post {
+        always {
+            cleanWs()
+        }
+        success {
+            echo 'Reprocess runs completed successfully!'
+        }
+        failure {
+            echo 'Reprocess runs failed. Please check the logs.'
+        }
+    }
+}
